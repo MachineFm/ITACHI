@@ -29,6 +29,11 @@ public static class Capabilities
         new("calendar.write", Risk.Consequential, "change your calendar"), new("sheets.write", Risk.Consequential, "update a sheet"), new("files.write", Risk.Consequential, "create or move files"),
         new("mail.send", Risk.Irreversible, "send an email"), new("video.publish", Risk.Irreversible, "publish a video"), new("deal.accept", Risk.Irreversible, "accept a sponsorship"),
         new("money.spend", Risk.Irreversible, "spend money"), new("files.delete", Risk.Irreversible, "delete files"), new("data.share", Risk.Irreversible, "share private information"),
+        new("ecosystem.oracle_ssh", Risk.Irreversible, "run a command on Oracle VDS"),
+        new("ecosystem.antigravity_ask", Risk.Irreversible, "ask Antigravity"),
+        new("ecosystem.hermes_ask", Risk.Irreversible, "ask Hermes"),
+        new("ecosystem.neo_status", Risk.Read, "read Neo status"),
+        new("ecosystem.neo_notify", Risk.Irreversible, "send a Neo Telegram notification"),
         new("command.run", Risk.Irreversible, "run a command"), new("software.install", Risk.Irreversible, "install software"),
         new("settings.write", Risk.Irreversible, "change settings", OwnerOnly: true), new("grant.write", Risk.Irreversible, "grant a permission", OwnerOnly: true),
     }.ToDictionary(c => c.Id);

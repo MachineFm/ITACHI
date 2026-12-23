@@ -12,12 +12,12 @@ public static class Tools
 {
     static object Obj(object props, params string[] required) => new { type = "object", properties = props, required };
     static object S(string d) => new { type = "string", description = d };
-    static readonly HashSet<string> Strangers = ["web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read"];
+    static readonly HashSet<string> Strangers = ["oracle_ssh", "antigravity_ask", "hermes_ask", "neo_status", "web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read"];
     public static bool Outside(string tool) => Strangers.Contains(tool);
     public static string Doing(string tool) => tool switch
     {
         "web_read" => "Sayfa okunuyor", "news_search" => "Haberlere bakılıyor", "look_up" => "Araştırılıyor", "github_search" => "GitHub aranıyor", "app_open" => "Uygulama açılıyor", "page_open" => "Sayfa açılıyor", "press" => "Tıklanıyor", "type_text" => "Yazılıyor", "screen_look" => "Ekrana bakılıyor", "scroll" => "Kaydırılıyor", "plan_read" => "Plan kontrol ediliyor", "task_add" or "task_set" => "Görevler güncelleniyor",
-        "memory_search" => "Hatırlanıyor", "memory_save" => "Kaydediliyor", "mail_search" or "mail_read" => "E-postalar okunuyor", "mail_draft" => "Taslak yazılıyor", "calendar_read" => "Takvim kontrol ediliyor", "chat_search" or "chat_read" => "Eski sohbetlere bakılıyor", "show" => "Ekrana yansıtılıyor", "videos_latest" => "Kanal kontrol ediliyor", "media" => "Oynatıcı kontrol ediliyor", "volume" => "Ses ayarlanıyor", "window" => "Pencereler düzenleniyor", "file_find" => "Dosya aranıyor", "file_open" => "Dosya açılıyor", "remind" => "Hatırlatıcı kuruluyor", "weather" => "Hava durumuna bakılıyor", "video_plan" => "Video planlanıyor", _ => "İşleniyor",
+        "memory_search" => "Hatırlanıyor", "memory_save" => "Kaydediliyor", "mail_search" or "mail_read" => "E-postalar okunuyor", "mail_draft" => "Taslak yazılıyor", "calendar_read" => "Takvim kontrol ediliyor", "chat_search" or "chat_read" => "Eski sohbetlere bakılıyor", "show" => "Ekrana yansıtılıyor", "videos_latest" => "Kanal kontrol ediliyor", "media" => "Oynatıcı kontrol ediliyor", "volume" => "Ses ayarlanıyor", "window" => "Pencereler düzenleniyor", "file_find" => "Dosya aranıyor", "file_open" => "Dosya açılıyor", "remind" => "Hatırlatıcı kuruluyor", "weather" => "Hava durumuna bakılıyor", "oracle_ssh" => "Oracle VDS'ye bağlanılıyor", "antigravity_ask" => "Antigravity'ye soruluyor", "hermes_ask" => "Hermes'e soruluyor", "neo_status" => "Neo durumu kontrol ediliyor", "neo_notify" => "Neo bildirimi gönderiliyor", "video_plan" => "Video planlanıyor", _ => "İşleniyor",
     };
 
     /// <summary>Tools that do something to a window, so they are judged by what the owner said.</summary>
@@ -58,6 +58,22 @@ public static class Tools
         {
             run.Presses++; run.On(t.Window); var r = await Act("input.act", new { app, press = t.Name }, $"Press “{(t.Name.Length > 60 ? t.Name[..58] + "…" : t.Name)}” in {app}", x => k.Hands.Press(t, x), c, named: Asked(t.Name, t.Kind)); await Task.Delay(250, c); return Desk.Working() is { } w && !r.StartsWith("Waiting") ? $"{r} The window now shows “{w.Title}”. Call screen_look to see what it shows before the next step." : r;
         }
+        var eco = new Ecosystem(k.Settings);
+        Task<string> Bridge(string name, object args, string summary, Func<CancellationToken, Task<string>> invoke, CancellationToken c)
+        {
+            run.Private = true;
+            return Act("ecosystem." + name, args, summary, async x =>
+            {
+                var result = await invoke(x);
+                return new Outcome(true, Outside(name) ? Wrap(name, result) : result, true);
+            }, c);
+        }
+        Tool AskAgent(string name, string agent, Func<string, string?, bool, CancellationToken, Task<string>> ask) =>
+            new(name, $"Kullanıcı {agent} aracına soru veya görev iletmek istediğinde kullan.", Obj(new { prompt = S("Soru veya görev"), workdir = S("İsteğe bağlı çalışma klasörü"), continueLast = new { type = "boolean", description = "Son konuşmayı sürdür" } }, "prompt"), (e, c) =>
+            {
+                var prompt = Need(e, "prompt"); var workdir = e.Str("workdir"); var continueLast = e.Bool("continueLast") == true;
+                return Bridge(name, new { prompt, workdir, continueLast }, $"{agent} ({workdir}): {prompt}", x => ask(prompt, workdir, continueLast, x), c);
+            });
         var list = new List<Tool>
         {
             new("plan_read", "The owner's tasks, schedule, deadlines, problems and sponsorships right now.", Obj(new { }), (_, _) =>
@@ -149,6 +165,20 @@ public static class Tools
             {
                 var w = Assistant.When_(Need(e, "when"), "note", k.Clock.Now) ?? Assistant.When_("at " + Need(e, "when"), "note", k.Clock.Now) ?? throw new ArgumentException("I couldn't read that time. Use words like “in 20 minutes” or “tomorrow 5 pm”."); var what = Need(e, "about"); if (what.Length > 160) what = what[..160]; Reminder? made = null;
                 return Act("task.write", new { at = w.At, what }, $"Remind you: {what}", _ => { made = k.Reminders.Add(w.At, what, "note", lang); return Task.FromResult(new Outcome(true, $"Reminder set for {Phrase.Clock(w.At)} {Phrase.Day(w.At, k.Clock.Now)}.", true)); }, c, () => { k.Reminders.Cancel(made!.Id); return Task.FromResult(new Outcome(true, "")); });
+            }),
+            new("oracle_ssh", "Oracle VDS üzerinde istenen tek SSH komutunu çalıştırır.", Obj(new { command = S("Uzak komut"), timeoutSec = new { type = "integer", description = "Saniye (1-600, varsayılan 60)" } }, "command"), (e, c) =>
+            {
+                var command = Need(e, "command"); var timeout = (int)Math.Clamp(e.Num("timeoutSec") ?? 60, 1, 600);
+                return Bridge("oracle_ssh", new { command, timeout }, $"Oracle VDS komutu: {command}", x => eco.OracleSshAsync(command, timeout, x), c);
+            }),
+            AskAgent("antigravity_ask", "Antigravity", eco.AntigravityAskAsync),
+            AskAgent("hermes_ask", "Hermes", eco.HermesAskAsync),
+            new("neo_status", "Neo veya Telegram köprüsünün sağlık ve cihaz durumunu sorgular.", Obj(new { }), (_, c) =>
+                Bridge("neo_status", new { }, Doing("neo_status"), eco.NeoStatusAsync, c)),
+            new("neo_notify", "Yalnızca açık istek üzerine Neo üzerinden Telegram bildirimi gönderir.", Obj(new { summary = S("Kısa başlık"), message = S("Telegram mesajı") }, "summary", "message"), (e, c) =>
+            {
+                var summary = Need(e, "summary"); var message = Need(e, "message");
+                return Bridge("neo_notify", new { summary, message }, $"Telegram: {summary} — {message}", x => eco.NeoNotifyAsync(summary, message, x), c);
             }),
             new("weather", "Today's and the next two days' weather for a place.", Obj(new { place = S("city; leave out for the owner's own") }), async (e, c) => { var p = e.Str("place") ?? k.Settings.Get("city"); if (string.IsNullOrWhiteSpace(p)) return "The owner's city isn't known. Ask for it."; var w = await Sky.Look(p, c); return w == null ? "No such place found." : $"{w.Place} now {w.Temp:0}°C, {Sky.Words(w.Code)}, humidity {w.Humidity}%. " + string.Join(" ", w.Days.Select((d, i) => $"{(i == 0 ? "Today" : i == 1 ? "Tomorrow" : "The day after")}: {d.Min:0} to {d.Max:0}°C, {Sky.Words(d.Code)}, {d.Rain}% chance of rain.")); }),
             new("show", "Put a comparison or a list of facts on screen while you speak. Only values you got from tools or the owner.", Obj(new { title = S("heading"), columns = new { type = "array", items = new { type = "string" } }, rows = new { type = "array", items = new { type = "array", items = new { type = "string" } } }, source = S("where the values come from") }, "title", "columns", "rows"), (e, _) =>
