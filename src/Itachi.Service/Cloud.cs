@@ -26,9 +26,9 @@ public sealed record Provider(string Id, string Name, string Base, string KeyPag
 }
 
 /// <summary>The online AI the owner chose, used only with their key and only while they allow cloud thinking.</summary>
-public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) : IMind
+public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage, HttpClient? client = null) : IMind
 {
-    readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromMinutes(2) }; DateTime _rest; readonly HashSet<string> _without = [];
+    readonly HttpClient _http = client ?? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromMinutes(2) }; public GeminiKeyPool Keys { get; } = new(settings, secrets); DateTime _rest; readonly HashSet<string> _without = [];
     public Provider Chosen => Provider.Of(settings.Get("cloud.provider", "gemini")) ?? Provider.All[0];
     public string Id => Chosen.Id;
     string Base(Provider p) => (p.Id == "custom" ? settings.Get("cloud.url", "") : p.Base).TrimEnd('/');
@@ -39,16 +39,39 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
     /// <summary>May it see mail, chats and memory? Only if it runs on this PC, or the owner said so in settings.</summary>
     public bool Private => settings.Flag("cloud.private") || Chosen.Id == "custom" && Here(Base(Chosen));
     public string Model(Provider p) => settings.Get("cloud.model." + p.Id) is { Length: > 0 } m ? m : p.Id == "gemini" ? settings.Get("gemini.model", "gemini-flash-latest") : "";
-    public bool Ready(Provider p) => Base(p).Length > 0 && (p.Id == "custom" || secrets.Has(p.Secret)) && Model(p).Length > 0;
+    public bool HasKey(Provider p) => p.Id == "gemini" ? Keys.HasKeys : secrets.Has(p.Secret);
+    public bool Ready(Provider p) => Base(p).Length > 0 && (p.Id == "custom" || HasKey(p)) && Model(p).Length > 0;
     long Today => Provider.All.Sum(p => usage.Requests(p.Id));
     public bool Available => settings.Flag("mind.cloud") && Ready(Chosen) && DateTime.UtcNow > _rest && Today < settings.Number("cloud.day", settings.Number("gemini.day", 200));
 
-    HttpRequestMessage Ask(Provider p, HttpMethod m, string path)
+    HttpRequestMessage Ask(Provider p, HttpMethod m, string path, string? keyOverride = null)
     {
-        var root = Base(p); if (!Uri.TryCreate(root, UriKind.Absolute, out var u) || u.Scheme != "https" && !(u.Scheme == "http" && u.IsLoopback)) throw new ArgumentException("The address must start with https://, or be a server on this PC.");
-        var q = new HttpRequestMessage(m, root + path); var key = secrets.Get(p.Secret); if (key is not { Length: > 0 }) return q;
+        var root = Base(p); if (!Uri.TryCreate(root, UriKind.Absolute, out var u) || u.Scheme != "https" && !(u.Scheme == "http" && u.IsLoopback)) throw new ArgumentException("Adres https:// ile başlamalı veya bu bilgisayardaki bir sunucu olmalı.");
+        var q = new HttpRequestMessage(m, root + path); var key = keyOverride ?? secrets.Get(p.Secret); if (key is not { Length: > 0 }) return q;
         q.Headers.Authorization = new("Bearer", key); if (p.Id == "anthropic" && m == HttpMethod.Get) { q.Headers.Authorization = null; q.Headers.Add("x-api-key", key); q.Headers.Add("anthropic-version", "2023-06-01"); }
         return q;
+    }
+
+    async Task<HttpResponseMessage> Send(Provider p, string path, string? body, CancellationToken c)
+    {
+        HashSet<string> attempted = [];
+        while (true)
+        {
+            c.ThrowIfCancellationRequested();
+            var key = p.Id == "gemini" ? Keys.Current(attempted) : null;
+            using var q = Ask(p, body == null ? HttpMethod.Get : HttpMethod.Post, path, key);
+            if (body != null) q.Content = new StringContent(body, Encoding.UTF8, "application/json");
+            var response = await _http.SendAsync(q, c);
+            if (key == null || response.IsSuccessStatusCode) return response;
+            try
+            {
+                if (!GeminiKeyPool.Retry((int)response.StatusCode, await response.Content.ReadAsStringAsync(c))) return response;
+            }
+            catch { response.Dispose(); throw; }
+            response.Dispose();
+            attempted.Add(key);
+            Keys.Rotate(key);
+        }
     }
 
     public Task<JsonElement> Chat(JsonArray messages, JsonArray? tools, bool deep, int maxTokens, JsonNode? schema, CancellationToken c) => Chat(Chosen, messages, tools, deep, maxTokens, schema, false, c);
@@ -56,7 +79,7 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
 
     async Task<JsonElement> Chat(Provider p, JsonArray messages, JsonArray? tools, bool deep, int maxTokens, JsonNode? schema, bool must, CancellationToken c)
     {
-        var model = Model(p); if (model.Length == 0) throw new InvalidOperationException($"No model is chosen for {p.Name}. Open settings, AI.");
+        var model = Model(p); if (model.Length == 0) throw new InvalidOperationException($"{p.Name} için model seçilmemiş. Ayarlar > Yapay zekâ bölümünü açın.");
         // Services differ in which options they accept. What one refuses is left out from then on, for that model.
         for (int i = 0; ; i++)
         {
@@ -68,10 +91,10 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
                 if (p.Id != "anthropic" && Has("response_format")) body["response_format"] = new JsonObject { ["type"] = "json_schema", ["json_schema"] = new JsonObject { ["name"] = "answer", ["schema"] = schema.DeepClone() } };
                 else msgs[0]!["content"] = msgs[0]!["content"]!.GetValue<string>() + "\n\nAnswer only with one JSON object that fits this schema, and nothing else:\n" + schema.ToJsonString();
             }
-            using var q = Ask(p, HttpMethod.Post, "/chat/completions"); q.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"); using var r = await _http.SendAsync(q, c);
+            using var r = await Send(p, "/chat/completions", body.ToJsonString(), c);
             if (r.IsSuccessStatusCode)
             {
-                var d = await r.Content.ReadFromJsonAsync<JsonElement>(c); if (!d.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0) throw new HttpRequestException($"{p.Name} sent no answer."); var u = d.TryGetProperty("usage", out var x) ? x : default;
+                var d = await r.Content.ReadFromJsonAsync<JsonElement>(c); if (!d.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0) throw new HttpRequestException($"{p.Name} yanıt göndermedi."); var u = d.TryGetProperty("usage", out var x) ? x : default;
                 usage.Add(p.Id, (long)(u.Num("prompt_tokens") ?? 0), (long)(u.Num("completion_tokens") ?? 0)); return d;
             }
             var why = await r.Content.ReadAsStringAsync(c); var refused = (int)r.StatusCode is 400 or 422 && i < 4 ? new[] { "reasoning_effort", "response_format", "tool_choice", "max_tokens" }.FirstOrDefault(o => body.ContainsKey(o) && (why.Contains(o) || o == "response_format" && why.Contains("schema"))) : null;
@@ -83,7 +106,7 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
     /// <summary>What a refusal means in plain words. The service's own message is kept short, and a key never appears in it.</summary>
     static string Explain(Provider p, int code, string body)
     {
-        var said = ""; try { var e = JsonDocument.Parse(body).RootElement; if (e.ValueKind == JsonValueKind.Array && e.GetArrayLength() > 0) e = e[0]; if (e.TryGetProperty("error", out var x)) said = (x.ValueKind == JsonValueKind.String ? x.GetString() : x.Str("message")) ?? ""; } catch (JsonException) { }
+        var said = ""; if (p.Id != "gemini") try { var e = JsonDocument.Parse(body).RootElement; if (e.ValueKind == JsonValueKind.Array && e.GetArrayLength() > 0) e = e[0]; if (e.TryGetProperty("error", out var x)) said = (x.ValueKind == JsonValueKind.String ? x.GetString() : x.Str("message")) ?? ""; } catch (JsonException) { }
         said = Regex.Replace(Regex.Replace(said, @"\s+", " "), @"\b(sk|gsk|AIza)[\w\-*.]{4,}", "…").Trim(); if (said.Length > 160) said = said[..160] + "…";
         var key = code is 401 or 403 || code == 400 && said.Contains("API key", StringComparison.OrdinalIgnoreCase);
         return key ? $"{p.Name} refused the key. Check that you copied all of it." : code switch { 402 => $"{p.Name} says there is no credit left on your account.", 404 => $"{p.Name} doesn't know that model. Choose another one.", 429 => $"{p.Name} says its limit is reached for now. {said}".Trim(), >= 500 => $"{p.Name} has a problem of its own right now ({code}).", >= 300 and < 400 => $"{p.Name} sent me to another address, which I don't follow.", _ => $"{p.Name} answered {code}. {said}".Trim() };
@@ -92,15 +115,15 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
     /// <summary>Proves that a key works by asking for the list of models, and suggests one to start with.</summary>
     public async Task<object> Models(string id, CancellationToken c)
     {
-        var p = Provider.Of(id) ?? throw new ArgumentException("Unknown AI service."); if (p.Id != "custom" && !secrets.Has(p.Secret)) throw new ArgumentException("Add the key first."); using var t = CancellationTokenSource.CreateLinkedTokenSource(c); t.CancelAfter(20000);
-        async Task<string> Read(string path) { using var q = Ask(p, HttpMethod.Get, path); using var r = await _http.SendAsync(q, t.Token); var s = await r.Content.ReadAsStringAsync(t.Token); return r.IsSuccessStatusCode ? s : throw new InvalidOperationException(Explain(p, (int)r.StatusCode, s)); }
+        var p = Provider.Of(id) ?? throw new ArgumentException("Bilinmeyen yapay zekâ hizmeti."); if (p.Id != "custom" && !HasKey(p)) throw new ArgumentException("Önce anahtarı ekleyin."); using var t = CancellationTokenSource.CreateLinkedTokenSource(c); t.CancelAfter(20000);
+        async Task<string> Read(string path) { using var r = await Send(p, path, null, t.Token); var s = await r.Content.ReadAsStringAsync(t.Token); return r.IsSuccessStatusCode ? s : throw new InvalidOperationException(Explain(p, (int)r.StatusCode, s)); }
         try
         {
             if (p.Id == "openrouter") await Read("/key"); // it shows its models to anyone, so the key is asked about first
             var (all, best) = Pick(p.Id, await Read(p.Id == "anthropic" ? "/models?limit=100" : "/models")); var now = Model(p); return new { models = all, suggested = now.Length > 0 && (all.Contains(now) || p.Id == "gemini") ? now : best };
         }
         catch (OperationCanceledException) when (!c.IsCancellationRequested) { throw new InvalidOperationException($"{p.Name} didn't answer in time."); }
-        catch (HttpRequestException) { throw new InvalidOperationException(p.Id == "custom" ? "Nothing answers at that address. Is the server running?" : $"I can't reach {p.Name}. Check the internet connection."); }
+        catch (HttpRequestException e) { if (p.Id == "gemini" && e.Message.Contains("Tüm Gemini", StringComparison.Ordinal)) throw new InvalidOperationException(e.Message); throw new InvalidOperationException(p.Id == "custom" ? "Bu adreste yanıt veren bir sunucu yok. Sunucu çalışıyor mu?" : $"{p.Name} hizmetine ulaşılamıyor. İnternet bağlantısını kontrol edin."); }
         catch (JsonException) { throw new InvalidOperationException($"{p.Name} answered with something I can't read."); }
     }
 
@@ -118,7 +141,7 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
     /// <summary>One real question to the chosen model, with a tool, because a model that can't use tools can't do anything here.</summary>
     public async Task<object> Try(string id, CancellationToken c)
     {
-        var p = Provider.Of(id) ?? throw new ArgumentException("Unknown AI service."); if (!Ready(p)) throw new ArgumentException("Add the key and choose a model first."); var w = System.Diagnostics.Stopwatch.StartNew(); using var t = CancellationTokenSource.CreateLinkedTokenSource(c); t.CancelAfter(45000);
+        var p = Provider.Of(id) ?? throw new ArgumentException("Bilinmeyen yapay zekâ hizmeti."); if (!Ready(p)) throw new ArgumentException("Add the key and choose a model first."); var w = System.Diagnostics.Stopwatch.StartNew(); using var t = CancellationTokenSource.CreateLinkedTokenSource(c); t.CancelAfter(45000);
         var tools = new JsonArray(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = "ready", ["description"] = "Reports that you can use tools.", ["parameters"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["word"] = new JsonObject { ["type"] = "string" } }, ["required"] = new JsonArray("word") } } });
         var talk = new JsonArray(new JsonObject { ["role"] = "system", ["content"] = "You are being tested." }, new JsonObject { ["role"] = "user", ["content"] = "Call the tool “ready” with the word “hello”." });
         try { var d = await Chat(p, talk, tools, false, 300, null, false, t.Token); var msg = d.GetProperty("choices")[0].GetProperty("message"); _rest = default; return new { ms = w.ElapsedMilliseconds, tools = msg.TryGetProperty("tool_calls", out var k) && k.ValueKind == JsonValueKind.Array && k.GetArrayLength() > 0, model = Model(p) }; }

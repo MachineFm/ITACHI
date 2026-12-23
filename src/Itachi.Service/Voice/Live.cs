@@ -17,27 +17,60 @@ public sealed class LiveClosed(string why, bool quota = false) : Exception(why) 
 /// One native audio conversation with Gemini Live. It carries sound and words only: every action the model asks for
 /// comes back here as a request, and is answered by ITACHI's own tools behind the guardian.
 /// </summary>
-public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage, string model, Continuity memory, string? endpoint = null) : IDisposable
+public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage, string model, Continuity memory, string? endpoint = null, GeminiKeyPool? pool = null) : IDisposable
 {
     const string Google = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-    ClientWebSocket? _ws; readonly SemaphoreSlim _send = new(1); CancellationTokenSource _stop = new(); readonly Dictionary<string, CancellationTokenSource> _calls = []; int _bytesIn, _bytesOut; volatile bool _leaving;
+    readonly GeminiKeyPool _keys = pool ?? new(settings, secrets); ClientWebSocket? _ws; readonly SemaphoreSlim _send = new(1); readonly CancellationTokenSource _stop = new(); readonly Dictionary<string, CancellationTokenSource> _calls = []; int _bytesIn, _bytesOut; volatile bool _leaving;
     public string Model => model; public bool Open => _ws?.State == WebSocketState.Open; public double? ConnectMs { get; private set; } public DateTime LastSent { get; private set; }
     public event Action<float[]>? Audio; public event Action<string>? Said; public event Action<string>? Heard; public event Action? Interrupted; public event Action? TurnDone; public event Action<LiveClosed>? Closed;
     public Func<string, JsonElement, CancellationToken, Task<string>>? Run { get; set; }
 
     public async Task Connect(string system, IEnumerable<Tool> tools, CancellationToken c)
     {
-        var key = secrets.Get("gemini") ?? throw new LiveClosed("No Gemini key has been added."); var w = System.Diagnostics.Stopwatch.StartNew(); _stop = new(); _leaving = false;
-        var ws = new ClientWebSocket(); ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20); ws.Options.CollectHttpResponseDetails = true; ws.Options.SetRequestHeader("x-goog-api-key", key);
-        using var t = CancellationTokenSource.CreateLinkedTokenSource(c); t.CancelAfter(8000);
-        try
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(c, _stop.Token);
+        var declarations = tools.ToArray();
+        var (ws, key) = await OpenSocket(system, declarations, linked.Token);
+        _ = Task.Run(() => Loop(ws, key, system, declarations, _stop.Token));
+    }
+
+    async Task<(ClientWebSocket, string)> OpenSocket(string system, Tool[] tools, CancellationToken c)
+    {
+        HashSet<string> attempted = [];
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
         {
-            await ws.ConnectAsync(new Uri(endpoint ?? Google), t.Token); _ws = ws; await Send(Setup(model, system, tools, settings.Get("voice.gemini", "Charon"), memory.For(model)), t.Token);
-            var first = await Receive(ws, t.Token); if (first == null || !first.Value.TryGetProperty("setupComplete", out _)) throw new LiveClosed(Why(ws));
+            c.ThrowIfCancellationRequested();
+            string key;
+            try { key = _keys.Current(attempted); }
+            catch (InvalidOperationException e) { throw new LiveClosed(e.Message, true); }
+            var ws = new ClientWebSocket();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(c);
+            timeout.CancelAfter(8000);
+            bool ready = false;
+            try
+            {
+                ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                ws.Options.CollectHttpResponseDetails = true;
+                ws.Options.SetRequestHeader("x-goog-api-key", key);
+                await ws.ConnectAsync(new Uri(endpoint ?? Google), timeout.Token);
+                var setup = Setup(model, system, tools, settings.Get("voice.gemini", "Charon"), memory.For(model));
+                await ws.SendAsync(Encoding.UTF8.GetBytes(setup.ToJsonString()), WebSocketMessageType.Text, true, timeout.Token);
+                var first = await Receive(ws, timeout.Token);
+                if (first is not { } msg || !msg.TryGetProperty("setupComplete", out _))
+                    throw Failure(ws, first?.GetRawText());
+                c.ThrowIfCancellationRequested();
+                ConnectMs = watch.Elapsed.TotalMilliseconds; LastSent = DateTime.UtcNow; usage.Add("gemini-live");
+                _leaving = false; _ws = ws; ready = true;
+                return (ws, key);
+            }
+            catch (OperationCanceledException) when (!c.IsCancellationRequested) { throw new LiveClosed("Gemini zamanında yanıt vermedi."); }
+            catch (WebSocketException e) { var failure = Failure(ws, e.Message); if (!failure.Quota) throw failure; }
+            catch (LiveClosed e) when (e.Quota) { }
+            finally { if (!ready) ws.Dispose(); }
+            memory.Handle = null;
+            attempted.Add(key);
+            _keys.Rotate(key);
         }
-        catch (OperationCanceledException) when (!c.IsCancellationRequested) { ws.Dispose(); throw new LiveClosed("Gemini didn't answer in time."); }
-        catch (WebSocketException e) { var code = (int)ws.HttpStatusCode; ws.Dispose(); throw new LiveClosed(code switch { 401 or 403 => "Gemini refused the key.", 429 => "Today's free Gemini allowance is used up.", _ => "I can't reach Gemini: " + e.Message }, code == 429); }
-        ConnectMs = w.Elapsed.TotalMilliseconds; LastSent = DateTime.UtcNow; usage.Add("gemini-live"); _ = Task.Run(() => Loop(ws, _stop.Token));
     }
 
     public static JsonObject Setup(string model, string system, IEnumerable<Tool> tools, string voice, string? handle)
@@ -61,18 +94,23 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
 
     static async Task<JsonElement?> Receive(ClientWebSocket ws, CancellationToken c)
     {
-        var m = new MemoryStream(); var b = new byte[32768]; while (true) { var r = await ws.ReceiveAsync(b, c); if (r.MessageType == WebSocketMessageType.Close) return null; m.Write(b, 0, r.Count); if (m.Length > 24_000_000) throw new InvalidDataException("Too much at once."); if (r.EndOfMessage) return Json.Read<JsonElement>(Encoding.UTF8.GetString(m.GetBuffer(), 0, (int)m.Length)); }
+        var m = new MemoryStream(); var b = new byte[32768]; while (true) { var r = await ws.ReceiveAsync(b, c); if (r.MessageType == WebSocketMessageType.Close) return null; m.Write(b, 0, r.Count); if (m.Length > 24_000_000) throw new InvalidDataException("Tek seferde çok fazla veri geldi."); if (r.EndOfMessage) return Json.Read<JsonElement>(Encoding.UTF8.GetString(m.GetBuffer(), 0, (int)m.Length)); }
     }
-    static string Why(ClientWebSocket ws) => ws.CloseStatusDescription is { Length: > 0 } d ? "Gemini closed the session: " + d : "Gemini closed the session.";
+    static LiveClosed Failure(ClientWebSocket ws, string? reason = null) =>
+        new("Gemini bağlantısı kesildi.", GeminiKeyPool.Retry((int)ws.HttpStatusCode, reason ?? ws.CloseStatusDescription));
 
-    async Task Loop(ClientWebSocket ws, CancellationToken c)
+    async Task Loop(ClientWebSocket ws, string key, string system, Tool[] tools, CancellationToken c)
     {
         LiveClosed? why = null;
         try
         {
             while (!c.IsCancellationRequested)
             {
-                if (await Receive(ws, c) is not { } d) { why = new(Why(ws), (ws.CloseStatusDescription ?? "").Contains("quota", StringComparison.OrdinalIgnoreCase)); break; }
+                JsonElement? message;
+                try { message = await Receive(ws, c); }
+                catch (WebSocketException e) { throw Failure(ws, e.Message); }
+                if (message is not { } d) throw Failure(ws);
+                if (d.TryGetProperty("error", out var error)) throw Failure(ws, error.GetRawText());
                 if (d.TryGetProperty("serverContent", out var s))
                 {
                     // An interruption outranks everything in the same message: what follows would be stale speech.
@@ -89,8 +127,23 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
             }
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { why = new(Open ? e.Message : "The connection to Gemini dropped."); }
-        finally { usage.Add("gemini-live-audio", _bytesIn / 32000, _bytesOut / 48000); _bytesIn = _bytesOut = 0; ws.Dispose(); if (_ws == ws) _ws = null; if (!c.IsCancellationRequested) Closed?.Invoke(why ?? new("The session ended.")); }
+        catch (LiveClosed e) { why = e; }
+        catch (Exception) { why = new("Gemini bağlantısı kesildi."); }
+        finally { usage.Add("gemini-live-audio", _bytesIn / 32000, _bytesOut / 48000); _bytesIn = _bytesOut = 0; ws.Dispose(); if (_ws == ws) _ws = null; }
+        if (why?.Quota == true && !c.IsCancellationRequested)
+        {
+            try
+            {
+                memory.Handle = null;
+                _keys.Rotate(key);
+                await Connect(system, tools, c);
+                return;
+            }
+            catch (OperationCanceledException) when (c.IsCancellationRequested) { return; }
+            catch (LiveClosed e) { why = e; }
+            catch (Exception) { why = new("Gemini bağlantısı yeniden kurulamadı."); }
+        }
+        if (!c.IsCancellationRequested) Closed?.Invoke(why ?? new("Oturum sona erdi."));
     }
     /// <summary>The server has announced it will close; the next quiet moment is the time to reconnect.</summary>
     public bool Leaving => _leaving; public bool CanResume => memory.For(model) != null;
@@ -98,7 +151,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
     async Task Answer(JsonElement f)
     {
         var id = f.Str("id") ?? ""; var name = f.Str("name") ?? ""; using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token); lock (_calls) _calls[id] = cts; string r;
-        try { r = Run == null ? "Unavailable." : await Run(name, f.TryGetProperty("args", out var a) ? a : Json.Element(new { }), cts.Token); } catch (OperationCanceledException) { return; } catch (Exception e) { r = "Failed: " + e.Message; } finally { lock (_calls) _calls.Remove(id); }
+        try { r = Run == null ? "Kullanılamıyor." : await Run(name, f.TryGetProperty("args", out var a) ? a : Json.Element(new { }), cts.Token); } catch (OperationCanceledException) { return; } catch (Exception e) { r = "Başarısız: " + e.Message; } finally { lock (_calls) _calls.Remove(id); }
         try { await Send(new JsonObject { ["toolResponse"] = new JsonObject { ["functionResponses"] = new JsonArray(new JsonObject { ["id"] = id, ["name"] = name, ["response"] = new JsonObject { ["result"] = r.Length > 7000 ? r[..7000] : r }, ["scheduling"] = "WHEN_IDLE" }) } }, _stop.Token); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
     }
     public void Close() { _stop.Cancel(); var ws = _ws; _ws = null; try { ws?.Abort(); } catch (ObjectDisposedException) { } lock (_calls) foreach (var c in _calls.Values) c.Cancel(); }

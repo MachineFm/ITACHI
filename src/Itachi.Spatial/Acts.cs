@@ -45,8 +45,8 @@ public sealed partial class App
             case "talk": if (_online) _ = Send("listen"); else return "the core isn't connected"; break;
             case "type": TypeLine(); break;
             case "stop": CloseAll(false); if (_online) _ = Send("stop"); else _s.Play("warning"); break;
-            case "listen": Demonstrated(State.Listening, "Jarvis, what's left to do today?", ""); if (_eye.State == State.Listening) _s.Play("listen"); break;
-            case "speak": Demonstrated(State.Speaking, "Jarvis, what's left to do today?", "Two things. Finish the script first, then film it before the light goes."); break;
+            case "listen": Demonstrated(State.Listening, "Jarvis, bugün yapacak ne kaldı?", ""); if (_eye.State == State.Listening) _s.Play("listen"); break;
+            case "speak": Demonstrated(State.Speaking, "Jarvis, bugün yapacak ne kaldı?", "İki iş kaldı. Önce metni bitirin, sonra hava kararmadan çekimi yapın."); break;
             case "work":
                 _preview = true; _levelDemo = false; _speakTill = 0; _cap.To = 0; if (_eye.Deep) { _eye.Relax(); _s.Play("relax"); _eye.Set(State.Thinking); } else if (_eye.State == State.Thinking) _eye.Set(State.Ambient); else { _eye.Set(State.Thinking); _s.Play("activate"); } Home(); break;
             case "eye.original": case "eye.sharingan": _e.Original = id == "eye.original"; break;
@@ -89,17 +89,17 @@ public sealed partial class App
         {
             case "today":
                 if (_live && _online) { _ = Send("ask", new { text = "what should I do today", via = "screen", speak = false }); return; }
-                Open(new Today(_e, _t) { Demo = true, Items = [new("Finish the script for “iPhone 18 review”", "3 – 5 pm", "The hook and the battery section are still open."), new("Film the b-roll", "5:30 pm", "Daylight ends at 5:50."), new("Reply to the sponsor", "by 8 pm", "They asked for a rate on Tuesday.", "warn")],
-                    Line_ = new(d0, d0.AddHours(9), [new(d0.AddHours(2), d0.AddHours(4), "Finish the script"), new(d0.AddHours(4.5), d0.AddHours(5.25), "Film the b-roll"), new(d0.AddHours(7), null, "Reply to the sponsor", "warn")]) }); break;
+                Open(new Today(_e, _t) { Demo = true, Items = [new("“iPhone 18 incelemesi” videosunun metnini bitir", "15.00 – 17.00", "Giriş ve pil bölümleri henüz bitmedi."), new("Ara çekimleri yap", "17.30", "Gün ışığı 17.50'de bitiyor."), new("Sponsora yanıt ver", "20.00'ye kadar", "Salı günü fiyat istediler.", "warn")],
+                    Line_ = new(d0, d0.AddHours(9), [new(d0.AddHours(2), d0.AddHours(4), "Metni bitir"), new(d0.AddHours(4.5), d0.AddHours(5.25), "Ara çekimleri yap"), new(d0.AddHours(7), null, "Sponsora yanıt ver", "warn")]) }); break;
             case "knowledge":
                 if (_live && _online) { _ = Send("ask", new { text = "who was Mahatma Gandhi", via = "screen", speak = false }); return; }
                 var img = Path.Combine(Assets.Root, "demo", "gandhi.jpg");
-                Open(new Knowledge(_e, _t) { Demo = true, Title = "Mahatma Gandhi", Line_ = "Leader of India's independence movement", Image = File.Exists(img) ? img : null, Facts = [new("Born", "2 October 1869, Porbandar"), new("Died", "30 January 1948, New Delhi"), new("Known for", "Nonviolent resistance"), new("हिन्दी", "मोहनदास करमचंद गांधी")], Source = "Text: Wikipedia", Credit = "Photo: public domain, Wikimedia Commons" }); break;
+                Open(new Knowledge(_e, _t) { Demo = true, Title = "Mahatma Gandhi", Line_ = "Hindistan’ın bağımsızlık hareketinin lideri", Image = File.Exists(img) ? img : null, Facts = [new("Doğum", "2 Ekim 1869, Porbandar"), new("Ölüm", "30 Ocak 1948, Yeni Delhi"), new("Öne çıkan yönü", "Şiddetsiz direniş"), new("Hintçe", "मोहनदास करमचंद गांधी")], Source = "Metin: Vikipedi", Credit = "Fotoğraf: Wikimedia Commons, kamu malı" }); break;
             case "system": Open(new Instrument(_e, _t)); break;
             case "research":
-                _s.Play("research", .8f); Open(new Research(_e, _t) { Demo = true, Question = "Does the new phone slow down?", Finding = "It slows by about a fifth after ten minutes of 4K recording. Short clips are unaffected.", From = [("Lab test", "Frame rate drops after 10 minutes at 25 °C", true), ("Owner forum", "Says it never slows; no test given", false), ("Maker's notes", "Thermal limit applies above 4K 60", true)] }); break;
+                _s.Play("research", .8f); Open(new Research(_e, _t) { Demo = true, Question = "Yeni telefon yavaşlıyor mu?", Finding = "10 dakikalık 4K kayıt sonrası performans yaklaşık %20 düşüyor. Kısa videolar etkilenmiyor.", From = [("Laboratuvar testi", "25 °C’de 10 dakika sonra kare hızı düşüyor", true), ("Kullanıcı forumu", "Yavaşlama olmadığı söyleniyor, test sonucu yok", false), ("Üreticinin notları", "4K 60 fps üzerinde sıcaklık sınırı devreye giriyor", true)] }); break;
             case "steps":
-                Open(new Steps(_e, _t) { Demo = true, Title = "Play the latest video", Items = ["Open Chrome", "Go to YouTube", "Find the channel", "Start the newest upload"] }); _demoSteps = 4; _demoAt = _now + 2.0; _s.Play("task", .7f); Demonstrate(0); break;
+                Open(new Steps(_e, _t) { Demo = true, Title = "En son videoyu oynat", Items = ["Chrome’u aç", "YouTube’a git", "Kanalı bul", "Son yüklenen videoyu oynat"] }); _demoSteps = 4; _demoAt = _now + 2.0; _s.Play("task", .7f); Demonstrate(0); break;
         }
     }
 
@@ -124,7 +124,7 @@ public sealed partial class App
     {
         var h = Native.GetForegroundWindow(); if (h == 0 || !Native.GetWindowRect(h, out var r) || r.Width < 300 || r.Height < 200) r = new RECT { Left = 400, Top = 200, Right = 1400, Bottom = 800 };
         float x = Math.Max(10, r.Left), y = Math.Max(10, r.Top), w = Math.Min(_w - 10, r.Right) - x, hh = Math.Min(Bottom - 4, r.Bottom) - y;
-        (float X, float Y, float W, float H, string L)[] a = [(x, y, w, hh, "Window in front"), (x + w * .30f, y + 8, w * .36f, 34, "Address"), (x + w * .34f, y + hh * .30f, w * .30f, hh * .26f, "Channel"), (x + w * .40f, y + hh * .42f, w * .20f, hh * .18f, "Newest upload")]; var t = a[Math.Min(i, 3)];
+        (float X, float Y, float W, float H, string L)[] a = [(x, y, w, hh, "Öndeki pencere"), (x + w * .30f, y + 8, w * .36f, 34, "Adres"), (x + w * .34f, y + hh * .30f, w * .30f, hh * .26f, "Kanal"), (x + w * .40f, y + hh * .42f, w * .20f, hh * .18f, "Son yüklenen video")]; var t = a[Math.Min(i, 3)];
         _mark = t; _markAge = 0; _cursorFrom = _cursor ?? new(_eye.X.V, _eye.Y.V); _cursorTo = new(t.X + t.W * .5f, t.Y + t.H * .55f); _cursorT = 0;
     }
 
@@ -244,7 +244,7 @@ public sealed partial class App
         }
         var pic = s.Parts.OfType<Portrait>().FirstOrDefault();
         if (pic != null || s.Mode == "knowledge" && head != null) { Open(new Knowledge(_e, _t) { Title = pic?.Name ?? head!.Text, Line_ = pic?.Line ?? head?.Sub ?? "", Image = pic?.Image, Credit = pic?.Credit, Facts = s.Parts.OfType<Facts>().FirstOrDefault()?.Items ?? [], Body = body, Source = s.Source }, keep + 10); return; }
-        if (s.Parts.OfType<Agenda>().FirstOrDefault() is { } a) { Open(new Today(_e, _t) { Items = a.Items, Heading = a.Heading ?? "Today", Line_ = s.Parts.OfType<Timeline>().FirstOrDefault() }, s.Mode == "mission" ? 0 : keep); return; }
+        if (s.Parts.OfType<Agenda>().FirstOrDefault() is { } a) { Open(new Today(_e, _t) { Items = a.Items, Heading = a.Heading ?? "Bugün", Line_ = s.Parts.OfType<Timeline>().FirstOrDefault() }, s.Mode == "mission" ? 0 : keep); return; }
         if (body.Length == 0 && head == null) return;
         var title = head?.Text ?? (notes.Length > 1 ? notes[0].Text : ""); if (head == null && notes.Length > 1) body = string.Join("\n", notes.Skip(1).Select(x => x.Text)); if (head?.Sub != null) body = head.Sub + (body.Length > 0 ? "\n" + body : "");
         if (title.Length == 0 && body.Length < 110) { _said = body; _step = ""; _capAge = 0; _cap.To = 1; _capTill = (float)_now + Math.Max(5, s.Seconds); Home(); return; }

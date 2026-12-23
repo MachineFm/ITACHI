@@ -146,11 +146,15 @@ public static class Router
     static readonly Regex Join = new(@"(?<!\w)(and|aur|और)(?!\w)", O);
     static readonly HashSet<string> HinglishWords = ["hai", "karo", "kar", "kya", "mujhe", "mera", "meri", "kholo", "khol", "ka", "ki", "ke", "ko", "aaj", "kal", "batao", "nahi", "haan", "aur", "mein", "yaad", "kaun", "kahan", "kitna", "raha", "gaya", "gayi", "abhi", "tum", "bhai", "dikhao", "wala", "wali", "chahiye", "dena", "lagao", "band", "ruko", "ruk", "jao", "bas", "chup", "raho"];
 
-    /// <summary>en, hi (Devanagari) or hinglish. Replies follow the language that was spoken, not a setting.</summary>
+    static readonly HashSet<string> TurkishWords = ["merhaba", "selam", "nasilsin", "bugun", "yarin", "dun", "hava", "durumu", "nasil", "saat", "kac", "ac", "kapat", "baslat", "durdur", "goster", "hatirlat", "ara", "bul", "oynat", "muzik", "ses", "lutfen", "tesekkurler", "bana", "benim", "beni", "simdi", "nedir", "kim", "nerede", "zaman", "ne", "evet", "hayir", "tamam", "ayarlar", "bilgisayar", "ekran", "dosya", "yap", "yaz", "oku", "anlat", "yardim", "gorevlerim"];
+
+    /// <summary>en, tr, hi (Devanagari) or hinglish. Replies follow the language that was spoken, not a setting.</summary>
     public static string Language(string text)
     {
         if (text.Any(c => c is >= 'ऀ' and <= 'ॿ')) return "hi";
-        var words = text.ToLowerInvariant().Split([' ', ',', '.', '?', '!'], StringSplitOptions.RemoveEmptyEntries);
+        if (text.AsSpan().ContainsAny("çğıİöşüÇĞÖŞÜ")) return "tr";
+        var words = Regex.Split(text.ToLowerInvariant().Trim(), @"\W+").Where(w => w.Length > 0).ToArray();
+        if (words.Any(TurkishWords.Contains)) return "tr";
         return words.Count(HinglishWords.Contains) >= (words.Length <= 4 ? 1 : 2) ? "hinglish" : "en";
     }
 

@@ -58,7 +58,7 @@ public sealed class SceneView
             foreach (var m in line.Marks) // the length of the work, as weight on the line
             { var a = At(m.At) + 2; var b = At(m.Until ?? m.At.AddMinutes(10)) - 2; if (b > a) s.Rule(a, lineY - 1, b - a, 3, Ink.Fade(m.Tone == "warn" ? Ink.Amber : Ink.Ice, .82f), 420); }
             var nx = At(now); s.Arrive(s.Rule(nx - 1, lineY - 13, 2, 26, Ink.Signal, draw: false), 640, 0);
-            s.Text("now", Face.Label, nx + 9, lineY - 27, 60, Ink.Signal, 13, delay: 660);
+            s.Text("Şimdi", Face.Label, nx + 9, lineY - 27, 60, Ink.Signal, 13, delay: 660);
         }
 
         if (agenda != null)
@@ -171,7 +171,7 @@ public sealed class SceneView
                 y += s.Text(a.Text, Face.Title, cx, y, cw, Ink.Ice, 21, 3, center: true).H + 6;
                 if (a.Detail != null) y += s.Text(a.Detail, Face.Body, cx, y, cw, Ink.Mist, 16, 6, center: true).H + 4;
                 y += 16;
-                var yes = s.Text("Approve", Face.Title, cx - 70, y, 160, Ink.Signal, 19, center: true); var no = s.Text("Not now", Face.Title, cx + 70, y, 160, Ink.Ice, 19, center: true);
+                var yes = s.Text("Onayla", Face.Title, cx - 70, y, 160, Ink.Signal, 19, center: true); var no = s.Text("Şimdi değil", Face.Title, cx + 70, y, 160, Ink.Ice, 19, center: true);
                 s.Text("Ctrl+Alt+Y", Face.Label, cx - 70, y + 27, 160, Ink.Faint, 12.5f, center: true); s.Text("Ctrl+Alt+N", Face.Label, cx + 70, y + 27, 160, Ink.Faint, 12.5f, center: true);
                 Hots.Add(new("approve:" + a.ApprovalId, cx - 136, y - 10, 130, 62)); Hots.Add(new("decline:" + a.ApprovalId, cx + 6, y - 10, 130, 62));
                 y += 60; continue;

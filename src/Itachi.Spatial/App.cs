@@ -172,14 +172,14 @@ public sealed partial class App : IDisposable
         _cap.Step(dt); _micDot.To = _mic ? 1 : 0; _micDot.Step(dt); _capAge += dt; m |= !_cap.Still || !_micDot.Still || _cap.To > 0 && _capAge < 1.2f;
         if (_capTill > 0 && _now > _capTill) { _capTill = 0; _cap.To = 0; Home(); m = true; }
         if (_speakTill > 0 && _now > _speakTill) { _speakTill = 0; _levelDemo = false; _eye.Set(State.Ambient); _cap.To = 0; Home(); m = true; }
-        if (_askBy > 0 && (_online || _now > _askBy)) { _askBy = 0; m = true; if (_online) Demo("today"); else { _said = "The core didn't start, so nothing here is live."; _step = ""; _cap.To = 1; _capAge = 0; _capTill = (float)_now + 10; _s.Play("warning"); Home(); } }
+        if (_askBy > 0 && (_online || _now > _askBy)) { _askBy = 0; m = true; if (_online) Demo("today"); else { _said = "Çekirdek başlatılamadı. Buradaki veriler güncel değil."; _step = ""; _cap.To = 1; _capAge = 0; _capTill = (float)_now + 10; _s.Play("warning"); Home(); } }
         if (_exitAt > 0) { m = true; if (_now > _exitAt) { _exitAt = double.MaxValue; Ui(() => Native.PostQuitMessage(0)); } }
         return m | StepTask(dt);
     }
 
     void Picture()
     {
-        _e.Begin(); _pit.Render(); var (gx, gy) = _eye.Gaze; _pit.Dial(_eye.X.V, _eye.Y.V, _eye.R.V, gx, gy, _eye.Turn); foreach (var p in _panels) p.Draw(); _eye.Draw(); Captions(); Bar(); Pointer(); if (_preview && _eye.State != State.Ambient) { var b = _t.Set("Preview", Role.Label, 14, 200, 1); float r = _eye.R.V, py = _hud ? _eye.Y.V + Cockpit.Size(r) * 238 - 13 : _eye.Y.V - r * (_eye.Deep ? 1.42f : 1.75f) - 22; _e.Layer(); _e.Quad(Fx.Glass, _eye.X.V - b.W / 2 - 12, py - 4, b.W + 24, b.H + 8, Tone.Ice, new(1, 0, .88f, 8), new(b.W + 24, b.H + 8, 1, 0)); _e.Quad(Fx.Text, _eye.X.V - b.W / 2 - Words.Pad, py - Words.Pad, b.TexW, b.TexH, Tone.Amber, new(1, .4f, 0, 0), new(b.TexW, b.TexH, 0, 0), tex: b.View, z: -1); }
+        _e.Begin(); _pit.Render(); var (gx, gy) = _eye.Gaze; _pit.Dial(_eye.X.V, _eye.Y.V, _eye.R.V, gx, gy, _eye.Turn); foreach (var p in _panels) p.Draw(); _eye.Draw(); Captions(); Bar(); Pointer(); if (_preview && _eye.State != State.Ambient) { var b = _t.Set("Önizleme", Role.Label, 14, 200, 1); float r = _eye.R.V, py = _hud ? _eye.Y.V + Cockpit.Size(r) * 238 - 13 : _eye.Y.V - r * (_eye.Deep ? 1.42f : 1.75f) - 22; _e.Layer(); _e.Quad(Fx.Glass, _eye.X.V - b.W / 2 - 12, py - 4, b.W + 24, b.H + 8, Tone.Ice, new(1, 0, .88f, 8), new(b.W + 24, b.H + 8, 1, 0)); _e.Quad(Fx.Text, _eye.X.V - b.W / 2 - Words.Pad, py - Words.Pad, b.TexW, b.TexH, Tone.Amber, new(1, .4f, 0, 0), new(b.TexW, b.TexH, 0, 0), tex: b.View, z: -1); }
         if (_micDot.V > .01f) { float r = _eye.R.V, x = _eye.X.V + r * 1.3f + 8, y = _eye.Y.V + (r < 40 ? 0 : r * 1.05f); _e.Layer(); _e.Quad(Fx.Disc, x - 10, y - 10, 20, 20, Tone.Black.Al(.9f * _micDot.V), new(7.5f, 0, 0, 0), new(20, 0, 0, 0)); _e.Quad(Fx.Disc, x - 7, y - 7, 14, 14, (_eye.State == State.Ambient ? Tone.Ice : Accent).Al(_micDot.V), new(4, 0, 0, 0), new(14, 0, 0, 0)); }
     }
     Vector4 Accent => Vector4.Lerp(Tone.Cyan, Tone.Crimson, _e.Crimson);

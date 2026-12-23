@@ -146,7 +146,7 @@ public class LiveVoiceTests : IDisposable
 
     [Fact] public async Task When_the_allowance_is_gone_it_says_so_and_stays_local()
     {
-        g.Refuse = HttpStatusCode.TooManyRequests; await v.Listen(); Assert.Equal("local", v.Provider); Assert.Contains("allowance", Json.Write(v.Status())); Assert.Equal(Talk.Listening, v.State); Assert.Equal(0, k.Usage.Requests("gemini-live"));
+        g.Refuse = HttpStatusCode.TooManyRequests; await v.Listen(); Assert.Equal("local", v.Provider); Assert.Contains("kota", Json.Write(v.Status())); Assert.Equal(Talk.Listening, v.State); Assert.Equal(0, k.Usage.Requests("gemini-live"));
     }
 
     [Fact] public async Task Without_a_key_nothing_is_sent_anywhere() { k.Secrets.Remove("gemini"); await v.Listen(); Assert.Equal("local", v.Provider); Assert.Equal(0, g.Connections); await v.Listen(); Assert.False(_mic.Running); }

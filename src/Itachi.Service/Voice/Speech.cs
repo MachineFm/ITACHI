@@ -106,13 +106,13 @@ public sealed class Whisper(Settings settings) : IDisposable
     {
         var w = Stopwatch.StartNew(); await Ready(c); var (t, l) = await Once(s, "auto", c);
         // Hindi is often taken for Urdu or a neighbour; this owner speaks English, Hindi and a mix of both.
-        if (l is not ("en" or "english" or "hi" or "hindi")) (t, l) = await Once(s, "hi", c);
-        _used = Environment.TickCount64; return new(Tidy(t), l.StartsWith("hi") ? "hi" : "en", w.Elapsed.TotalMilliseconds);
+        if (l is not ("en" or "english" or "hi" or "hindi" or "tr" or "turkish")) (t, l) = await Once(s, "tr", c);
+        _used = Environment.TickCount64; return new(Tidy(t), l.StartsWith("hi") ? "hi" : l.StartsWith("en") ? "en" : "tr", w.Elapsed.TotalMilliseconds);
     }
     /// <summary>What was said and when, for subtitles.</summary>
     public async Task<List<Itachi.Service.Line>> Timed(float[] s, CancellationToken c = default)
     {
-        await Ready(c); var d = await Send(s, "auto", c); var l = d.Str("detected_language") ?? d.Str("language") ?? "en"; if (l is not ("en" or "english" or "hi" or "hindi")) d = await Send(s, "hi", c); _used = Environment.TickCount64;
+        await Ready(c); var d = await Send(s, "auto", c); var l = d.Str("detected_language") ?? d.Str("language") ?? "en"; if (l is not ("en" or "english" or "hi" or "hindi" or "tr" or "turkish")) d = await Send(s, "tr", c); _used = Environment.TickCount64;
         if (!d.TryGetProperty("segments", out var g)) return []; var made = new List<Itachi.Service.Line>();
         // A segment that doesn't begin with a space continues the word before it, so the two belong together.
         foreach (var x in g.EnumerateArray()) { var t = x.Str("text") ?? ""; if (made.Count > 0 && t.Length > 0 && !char.IsWhiteSpace(t[0])) made[^1] = made[^1] with { To = x.Num("end") ?? made[^1].To, Text = made[^1].Text + t }; else made.Add(new(x.Num("start") ?? 0, x.Num("end") ?? 0, t)); }
@@ -195,7 +195,12 @@ public sealed class WindowsVoice : ITalk
     public string Id => "windows"; public bool Available => true;
     public async IAsyncEnumerable<float[]> Speak(string text, string lang, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken c)
     {
-        using var s = new Windows.Media.SpeechSynthesis.SpeechSynthesizer(); var v = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(x => x.Language.StartsWith(lang == "hi" ? "hi" : "en", StringComparison.OrdinalIgnoreCase)); if (v != null) s.Voice = v;
+        using var s = new Windows.Media.SpeechSynthesis.SpeechSynthesizer(); 
+        var language = lang.Split('-')[0].ToLowerInvariant() switch { "tr" or "turkish" => "tr", "hi" => "hi", _ => "en" };
+        var voices = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices;
+        var v = voices.FirstOrDefault(x => x.Language.Equals(language == "tr" ? "tr-TR" : lang, StringComparison.OrdinalIgnoreCase))
+            ?? voices.FirstOrDefault(x => x.Language.StartsWith(language + "-", StringComparison.OrdinalIgnoreCase));
+        if (v != null) s.Voice = v;
         using var o = await s.SynthesizeTextToStreamAsync(text); using var m = new MemoryStream(); await o.AsStreamForRead().CopyToAsync(m, c); var f = Path.GetTempFileName(); try { await File.WriteAllBytesAsync(f, m.ToArray(), c); var (a, r) = Wav.Read(f); yield return Wav.Resample(a, r, Speaker.Rate); } finally { File.Delete(f); }
     }
 }

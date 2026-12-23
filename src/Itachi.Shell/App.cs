@@ -67,7 +67,7 @@ public sealed class App : IDisposable
     async Task Ask(string text)
     {
         try { await _core.Call("ask", new { text, via = "typed" }, 300_000); }
-        catch (Exception e) { Ui(() => { _mood = Mood.Idle; _ambient.Set(Effective()); Show(new("notice", [new Notice(e is IOException ? "My core isn't running, so I can't act on that yet." : e.Message, "warn")], null, 6)); }); }
+        catch (Exception e) { Ui(() => { _mood = Mood.Idle; _ambient.Set(Effective()); Show(new("notice", [new Notice(e is IOException ? "Çekirdek çalışmadığı için şu anda bunu yapamıyorum." : e.Message, "warn")], null, 6)); }); }
     }
 
     void Reached(string what)
@@ -102,7 +102,7 @@ public sealed class App : IDisposable
             case Native.WM_HOTKEY:
                 switch ((int)w)
                 {
-                    case KeyType: if (_line.Open) _line.Close(); else { Clear(); _ambient.Set(Mood.Hidden); _line.Show("Enter to ask    Esc to close"); } break;
+                    case KeyType: if (_line.Open) _line.Close(); else { Clear(); _ambient.Set(Mood.Hidden); _line.Show("Sormak için Enter    Kapatmak için Esc"); } break;
                     case KeyTalk: _ = Send("listen"); break;
                     case KeyDismiss: Clear(); _afterWake = null; _core3.Cut(); EndCaption(true); _sounds.Play("dismiss"); _ = Send("dismissed"); break;
                     case KeyYes: Decide("approve"); break;

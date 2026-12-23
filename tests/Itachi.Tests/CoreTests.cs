@@ -278,6 +278,9 @@ public class DisciplineTests
 
 public class LanguageTests
 {
+    [Theory] [InlineData("Müziği aç")] [InlineData("Merhaba, hava nasil?")]
+    public void Detects_Turkish(string text) => Assert.Equal("tr", Router.Language(text));
+
     [Theory]
     [InlineData("What should I do today?", "agenda", "en")] [InlineData("Itachi, aaj mujhe kya karna hai", "agenda", "hinglish")] [InlineData("आज मुझे क्या करना है", "agenda", "hi")]
     [InlineData("open chrome", "app.open", "en")] [InlineData("chrome kholo", "app.open", "hinglish")] [InlineData("क्रोम खोलो", "app.open", "hi")]

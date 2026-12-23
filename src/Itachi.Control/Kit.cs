@@ -57,12 +57,12 @@ static class Kit
         }
         return p;
     }
-    public static StackPanel Switch(string name, bool on, Func<string, Task> set) => Pick(name, [("true", "On"), ("false", "Off")], on ? "true" : "false", set);
+    public static StackPanel Switch(string name, bool on, Func<string, Task> set) => Pick(name, [("true", "Açık"), ("false", "Kapalı")], on ? "true" : "false", set);
 
     public static FrameworkElement Field(string name, string now, Func<string, Task> set, double width = 260, bool secret = false)
     {
         // An empty line doesn't look like something to type in, so it says so.
-        var box = Box(name, now, set, width, secret); var hint = Text(secret ? "Paste here" : "Type here", 16, Faint); hint.HorizontalAlignment = secret ? HorizontalAlignment.Left : HorizontalAlignment.Right; hint.VerticalAlignment = VerticalAlignment.Center; hint.Margin = new(2, 0, 2, 0); hint.IsHitTestVisible = false;
+        var box = Box(name, now, set, width, secret); var hint = Text(secret ? "Buraya yapıştırın" : "Buraya yazın", 16, Faint); hint.HorizontalAlignment = secret ? HorizontalAlignment.Left : HorizontalAlignment.Right; hint.VerticalAlignment = VerticalAlignment.Center; hint.Margin = new(2, 0, 2, 0); hint.IsHitTestVisible = false;
         void Look() => hint.Visibility = (box is PasswordBox p ? p.Password.Length : ((TextBox)box).Text.Length) == 0 && !box.IsKeyboardFocusWithin ? Visibility.Visible : Visibility.Collapsed; if (box is PasswordBox q) q.PasswordChanged += (_, _) => Look(); else ((TextBox)box).TextChanged += (_, _) => Look(); box.IsKeyboardFocusWithinChanged += (_, _) => Look(); Look();
         return new Grid { Width = width, HorizontalAlignment = HorizontalAlignment.Right, Children = { box, hint } };
     }
@@ -70,14 +70,14 @@ static class Kit
     {
         void Style(System.Windows.Controls.Control c) { c.Template = Under; c.Foreground = Ice; c.Background = Brushes.Transparent; c.FontSize = 16; c.Width = width; c.HorizontalAlignment = HorizontalAlignment.Right; c.FontFamily = Anek; AutomationProperties.SetName(c, name); }
         if (secret) { var p = new PasswordBox { CaretBrush = Signal }; Style(p); async Task Go() { if (p.Password.Length == 0) return; var v = p.Password; p.Clear(); await set(v); } p.KeyDown += async (_, e) => { if (e.Key == Key.Enter) try { await Go(); } catch (Exception x) { Say?.Invoke(x.Message); } }; return p; }
-        var t = new TextBox { Text = now, CaretBrush = Signal, TextAlignment = TextAlignment.Right }; Style(t); var was = now; async void Save() { if (t.Text.Trim() == was) return; try { await set(t.Text.Trim()); was = t.Text.Trim(); Say?.Invoke("Saved."); } catch (Exception x) { Say?.Invoke(x.Message); } } t.LostKeyboardFocus += (_, _) => Save(); t.KeyDown += (_, e) => { if (e.Key == Key.Enter) Save(); }; return t;
+        var t = new TextBox { Text = now, CaretBrush = Signal, TextAlignment = TextAlignment.Right }; Style(t); var was = now; async void Save() { if (t.Text.Trim() == was) return; try { await set(t.Text.Trim()); was = t.Text.Trim(); Say?.Invoke("Kaydedildi."); } catch (Exception x) { Say?.Invoke(x.Message); } } t.LostKeyboardFocus += (_, _) => Save(); t.KeyDown += (_, e) => { if (e.Key == Key.Enter) Save(); }; return t;
     }
 
     /// <summary>A long list to choose from, with a box to narrow it down.</summary>
     public static void Offer(StackPanel at, (string Value, string Word)[] of, string? now, Func<string, Task> set)
     {
-        at.Children.Clear(); var rows = new StackPanel(); void Show(string q) { rows.Children.Clear(); foreach (var (v, w) in of.Where(x => x.Word.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(200)) rows.Children.Add(Do(w, () => set(v), v == now ? Signal : Mist, 15)); if (rows.Children.Count == 0) rows.Children.Add(Text("Nothing matches.", 15, Faint)); }
-        if (of.Length > 12) { var f = (TextBox)Box("Narrow the list", "", _ => Task.CompletedTask, 300); f.TextAlignment = TextAlignment.Left; f.HorizontalAlignment = HorizontalAlignment.Left; f.TextChanged += (_, _) => Show(f.Text.Trim()); at.Children.Add(Text("Type part of a name to narrow the list.", 14.5, Mist).Gap(t: 8)); at.Children.Add(f); }
+        at.Children.Clear(); var rows = new StackPanel(); void Show(string q) { rows.Children.Clear(); foreach (var (v, w) in of.Where(x => x.Word.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(200)) rows.Children.Add(Do(w, () => set(v), v == now ? Signal : Mist, 15)); if (rows.Children.Count == 0) rows.Children.Add(Text("Eşleşme bulunamadı.", 15, Faint)); }
+        if (of.Length > 12) { var f = (TextBox)Box("Narrow the list", "", _ => Task.CompletedTask, 300); f.TextAlignment = TextAlignment.Left; f.HorizontalAlignment = HorizontalAlignment.Left; f.TextChanged += (_, _) => Show(f.Text.Trim()); at.Children.Add(Text("Listeyi daraltmak için adın bir bölümünü yazın.", 14.5, Mist).Gap(t: 8)); at.Children.Add(f); }
         var s = new ScrollViewer { Content = rows, MaxHeight = 280, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new(0, 8, 0, 8), Focusable = false }; s.Resources.Add(typeof(ScrollBar), Thin); at.Children.Add(s); Show("");
     }
 
