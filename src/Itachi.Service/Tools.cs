@@ -146,7 +146,7 @@ public static class Tools
             new("web_read", "Read the text of one public web page.", Obj(new { url = S("full address") }, "url"), async (e, c) => run.MayVisit(Need(e, "url")) ? Wrap(Need(e, "url"), Web.Plain(await Web.Text(Need(e, "url"), c: c))) : "I only read addresses that you or a source gave exactly, because a composed one could carry private information out."),
             new("app_open", "Open a program on this PC, or bring it to the front.", Obj(new { app = S("its name") }, "app"), async (e, c) => { var x = Need(e, "app"); var r = await Act("app.launch", new { app = x }, $"Open {x}", t => k.Hands.Open(x, t), c); if (Desk.Find(x) is { } w) run.On(w.Handle); return r; }),
             new("page_open", "Open a web page in the owner's browser.", Obj(new { url = S("full address") }, "url"), (e, c) => { var u = Need(e, "url"); return Act(run.MayVisit(u) ? "url.open" : "data.share", new { host = u }, $"Open {u}", t => k.Hands.Browse(u, t), c); }),
-            new("screen_look", "See inside any open app: its title and a numbered list of every button, link, chat, message, file name, text and field visible now. Use it before pressing, and whenever they ask what is on screen. Name the app whenever they mention one, such as WhatsApp. Look again after scrolling or pressing.", Obj(new { app = S("only if they named another open window") }), async (e, c) =>
+            new("screen_look", "Belirtilen uygulamanın görünür arayüz öğelerini, düğmeleri, metinleri ve tıklanabilir hedefleri numaralı olarak listeler. Tıklamadan önce ve kaydırma veya basma sonrasında çağır; grafik, resim, renk ya da hata ekran görüntüsü yorumu için bunu değil screen_vision kullan.", Obj(new { app = S("only if they named another open window") }), async (e, c) =>
             {
                 var f = Where(e);
                 if (f == null) return Absent(e);
@@ -274,7 +274,7 @@ public static class Tools
                 var summary = Need(e, "summary"); var message = Need(e, "message");
                 return Bridge("neo_notify", new { summary, message }, $"Telegram: {summary} — {message}", x => eco.NeoNotifyAsync(summary, message, x), c);
             }),
-            new("screen_vision", "Birincil ekran görüntüsünü Gemini ile yorumlar.", Obj(new { question = S("Görsel soru") }, "question"), (e, c) =>
+            new("screen_vision", "Açık istek üzerine birincil ekrandaki grafik, resim, renk veya hata ekran görüntüsünü Gemini ile yorumlar. UI öğesi, düğme, metin bulma ya da tıklama için screen_look kullan.", Obj(new { question = S("Görsel soru") }, "question"), (e, c) =>
             {
                 var question = Need(e, "question");
                 return Bridge("screen_vision", new { question }, $"Ekranı Gemini ile paylaş: {question}", x => eco.ScreenVisionAsync(question, k.Cloud, x), c);
@@ -284,7 +284,7 @@ public static class Tools
                 var prompt = Need(e, "prompt"); var workdir = Ecosystem.ValidateCodexWorkdir(e.Str("workdir"), k.Settings.Get("codex.root", ""));
                 return Bridge("codex_run", new { prompt, workdir }, $"Codex ({workdir}): {prompt}", x => eco.CodexRunAsync(prompt, workdir, x), c);
             }),
-            new("alarm_sync", "ITACHI Bulut alarm ve tatil işlemleri.", Obj(new { action = new { type = "string", @enum = Ecosystem.AlarmActions }, @params = new { type = "object", description = "İşlem parametreleri" } }, "action"), (e, c) =>
+            new("alarm_sync", "ITACHI Bulut alarm ve tatil işlemleri. Sonuç ambiguous_alarm ise alarmı değiştirme veya silme; yalnızca ayırt edici alarm başlığını ya da günü sor ve bu bilgi gelmeden tahmin etme.", Obj(new { action = new { type = "string", @enum = Ecosystem.AlarmActions }, @params = new { type = "object", description = "İşlem parametreleri" } }, "action"), (e, c) =>
             {
                 var action = Need(e, "action"); var parameters = e.TryGetProperty("params", out var p) ? p.Clone() : JsonSerializer.SerializeToElement(new { });
                 return Bridge("alarm_sync", new { action, @params = parameters }, $"Alarm: {action} {parameters}", x => eco.AlarmSyncAsync(action, parameters, x), c);
@@ -297,7 +297,7 @@ public static class Tools
                 Ecosystem.ValidateClipboard(text);
                 return Bridge("clipboard_write", new { length = text.Length, digest = Ids.Hash(text) }, $"Panodaki içeriği değiştir ({text.Length} karakter)", x => Ecosystem.ClipboardWrite(text, x), c);
             }),
-            new("deep_think", "Karmaşık teknik sorunları, hata nedenlerini ve stratejik seçenekleri karşılaştırıp kısa bir Türkçe öneri üretir.", Obj(new { question = S("Soru, gerekli bulgular ve kısıtlar") }, "question"), (e, c) =>
+            new("deep_think", "Yalnızca çok adımlı akıl yürütme, kök neden analizi veya seçeneklerin artı ve eksilerini tartmak gerektiğinde kullan; basit soruları doğrudan yanıtla.", Obj(new { question = S("Soru, gerekli bulgular ve kısıtlar") }, "question"), (e, c) =>
             {
                 var question = Need(e, "question");
                 return ReadPrivate("deep_think", x => DeepThink(k.Cloud, question, x), c);
