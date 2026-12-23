@@ -278,6 +278,28 @@ public class DisciplineTests
 
 public class LanguageTests
 {
+    [Theory]
+    [InlineData("Sesi artır", "volume", "dir", "up")]
+    [InlineData("sesi kıs", "volume", "dir", "down")]
+    [InlineData("sesi kapat", "volume", "dir", "mute")]
+    [InlineData("müziği duraklat", "media.pause", "hold", "1")]
+    [InlineData("oynat", "media.pause", "play", "1")]
+    [InlineData("sonraki şarkı", "media.skip", "next", "1")]
+    [InlineData("saat kaç?", "time")]
+    [InlineData("hava durumu", "weather")]
+    [InlineData("Chrome'u aç", "app.open", "app", "Chrome")]
+    [InlineData("Spotify kapat", "window", "op", "close")]
+    [InlineData("bugün ne var?", "agenda")]
+    [InlineData("planım ne", "agenda")]
+    [InlineData("sessiz mod", "quiet.on")]
+    [InlineData("sessiz modu kapat", "quiet.off")]
+    public void Turkish_daily_commands(string text, string name, string? slot = null, string? value = null)
+    {
+        var i = Assert.IsType<Intent>(Router.Read(text));
+        Assert.Equal("tr", i.Lang); Assert.Equal(name, i.Name);
+        if (slot != null) Assert.Equal(value, i[slot]);
+    }
+
     [Theory] [InlineData("Müziği aç")] [InlineData("Merhaba, hava nasil?")]
     public void Detects_Turkish(string text) => Assert.Equal("tr", Router.Language(text));
 

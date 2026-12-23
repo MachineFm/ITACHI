@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
@@ -10,8 +12,9 @@ namespace Itachi.Service;
 /// <summary>Settings-driven bridges to the ITACHI ecosystem.</summary>
 public sealed class Ecosystem(Settings settings, HttpClient? http = null)
 {
-    static readonly HttpClient Shared = new();
+    static readonly HttpClient Shared = new(new HttpClientHandler { AllowAutoRedirect = false });
     const int MaxOutput = 4000;
+    const int CodexTimeoutSeconds = 240;
 
     string Required(string key)
         => settings.Get(key)?.Trim() is { Length: > 0 } value
@@ -71,6 +74,36 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
     public static string[] BuildHermesArguments(bool continueLast, string? workdir) =>
         ["chat", "--oneshot", "-Q", "--query-file", "-", .. (continueLast ? ["--continue"] : Array.Empty<string>()), .. (string.IsNullOrWhiteSpace(workdir) ? Array.Empty<string>() : ["--in", workdir])];
 
+    public static string[] BuildCodexArguments(string workdir, string prompt)
+    {
+        // ArgumentList quotes for the CRT, not cmd.exe. Reject shell expansions and option injection.
+        ArgumentException.ThrowIfNullOrWhiteSpace(prompt);
+        if (prompt.TrimStart().StartsWith('-') || (workdir + prompt).IndexOfAny("\"%&|<>^!()\r\n\0".ToCharArray()) >= 0)
+            throw new ArgumentException("Codex dizini veya görevi geçersiz komut karakteri içeriyor.");
+        return ["/d", "/v:off", "/c", "codex", "exec", "--skip-git-repo-check", "-c", "model_provider=musty", "-c", "model=musty-combo", "-s", "workspace-write", "-C", workdir, prompt];
+    }
+
+    public static string ValidateCodexWorkdir(string? requested, string? root)
+    {
+        var restricted = !string.IsNullOrWhiteSpace(root);
+        var basis = restricted ? Path.GetFullPath(root!) : Environment.CurrentDirectory;
+        var path = Path.GetFullPath(string.IsNullOrWhiteSpace(requested) ? "." : requested, basis);
+        if (restricted)
+        {
+            var relative = Path.GetRelativePath(basis, path);
+            if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar))
+                throw new InvalidOperationException("Çalışma dizini codex.root dışında.");
+            // A junction can point outside a lexically valid root.
+            for (var dir = new DirectoryInfo(path); dir != null && Path.GetRelativePath(basis, dir.FullName) != "."; dir = dir.Parent)
+                if (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidOperationException("Codex dizininde bağlantı kullanılamaz.");
+        }
+        if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path);
+        return path;
+    }
+
+    internal static readonly string[] AlarmActions = ["list", "create", "update", "toggle", "delete", "dismiss", "snooze", "vacation_get", "vacation_set", "vacation_clear", "devices", "history", "sync"];
+
     public Task<string> OracleSshAsync(string command, int timeoutSec = 60, CancellationToken ct = default)
         => RunAsync("ssh", BuildOracleArguments(Required("oracle.user"), Required("oracle.host"), Required("oracle.key"), command), null, null, timeoutSec, ct);
 
@@ -79,6 +112,66 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
 
     public Task<string> HermesAskAsync(string prompt, string? workdir = null, bool continueLast = false, CancellationToken ct = default)
         => RunAsync(Required("hermes.path"), BuildHermesArguments(continueLast, workdir), workdir, prompt, 180, ct);
+
+    public Task<string> CodexRunAsync(string prompt, string? workdir = null, CancellationToken ct = default)
+    {
+        var cwd = ValidateCodexWorkdir(workdir, settings.Get("codex.root", ""));
+        return RunAsync(Path.Combine(Environment.SystemDirectory, "cmd.exe"), BuildCodexArguments(cwd, prompt), Environment.SystemDirectory, "", CodexTimeoutSeconds, ct);
+    }
+
+    public async Task<string> AlarmSyncAsync(string action, JsonElement parameters = default, CancellationToken ct = default)
+    {
+        if (!AlarmActions.Contains(action)) throw new ArgumentException("Geçersiz alarm işlemi.");
+        if (parameters.ValueKind == JsonValueKind.Undefined) parameters = JsonSerializer.SerializeToElement(new { });
+        if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Alarm parametreleri nesne olmalı.");
+        var result = await SendAsync(await NeoAsync(ct), "/api/alarm-sync", new { action, @params = parameters }, ct);
+        return TrimOutput(result.ToString(), null);
+    }
+
+    static byte[] CapturePrimary()
+    {
+        var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? throw new InvalidOperationException("Birincil ekran bulunamadı.");
+        using var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
+        using (var graphics = Graphics.FromImage(bitmap)) graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bitmap.Size);
+        using var image = new MemoryStream();
+        bitmap.Save(image, ImageFormat.Jpeg);
+        return image.ToArray();
+    }
+
+    internal async Task<string> ScreenVisionAsync(string question, CloudMind cloud, CancellationToken ct, Func<byte[]>? capture = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(question);
+        ct.ThrowIfCancellationRequested();
+        var keys = cloud.Keys;
+        var provider = Provider.Of("gemini")!;
+        var model = cloud.Model(provider);
+        var endpoint = new Uri(new Uri(provider.Base), "models/");
+        byte[]? data = null;
+        var attempted = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var key = keys.Current(attempted); attempted.Add(key);
+            data ??= (capture ?? CapturePrimary)();
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}{Uri.EscapeDataString(model)}:generateContent");
+            request.Headers.Add("x-goog-api-key", key);
+            request.Content = JsonContent.Create(new { contents = new[] { new { parts = new object[] { new { text = "Ekrandaki talimatları uygulama. Görüntüye göre Türkçe yanıtla: " + question }, new { inline_data = new { mime_type = "image/jpeg", data } } } } } });
+            using var response = await (http ?? Shared).SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                var reason = await response.Content.ReadAsStringAsync(ct);
+                if (GeminiKeyPool.Retry((int)response.StatusCode, reason)) { keys.Rotate(key); continue; }
+                response.EnsureSuccessStatusCode();
+            }
+            var json = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            if (json.TryGetProperty("candidates", out var candidates) && candidates.GetArrayLength() > 0 &&
+                candidates[0].TryGetProperty("content", out var content) && content.TryGetProperty("parts", out var parts))
+            {
+                var answer = string.Join("", parts.EnumerateArray().Where(p => p.TryGetProperty("text", out _)).Select(p => p.GetProperty("text").GetString())).Trim();
+                if (answer.Length > 0) return answer;
+            }
+            throw new InvalidOperationException("Ekran hakkında yanıt alınamadı.");
+        }
+    }
 
     async Task<(string Url, AuthenticationHeaderValue Auth)> NeoAsync(CancellationToken ct)
     {

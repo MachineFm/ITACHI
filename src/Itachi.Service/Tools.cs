@@ -12,10 +12,11 @@ public static class Tools
 {
     static object Obj(object props, params string[] required) => new { type = "object", properties = props, required };
     static object S(string d) => new { type = "string", description = d };
-    static readonly HashSet<string> Strangers = ["oracle_ssh", "antigravity_ask", "hermes_ask", "neo_status", "web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read"];
+    static readonly HashSet<string> Strangers = ["oracle_ssh", "antigravity_ask", "hermes_ask", "neo_status", "web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read", "screen_vision", "codex_run", "alarm_sync"];
     public static bool Outside(string tool) => Strangers.Contains(tool);
     public static string Doing(string tool) => tool switch
     {
+        "screen_vision" => "Ekran inceleniyor", "codex_run" => "Codex çalıştırılıyor", "alarm_sync" => "Alarmlar eşitleniyor",
         "web_read" => "Sayfa okunuyor", "news_search" => "Haberlere bakılıyor", "look_up" => "Araştırılıyor", "github_search" => "GitHub aranıyor", "app_open" => "Uygulama açılıyor", "page_open" => "Sayfa açılıyor", "press" => "Tıklanıyor", "type_text" => "Yazılıyor", "screen_look" => "Ekrana bakılıyor", "scroll" => "Kaydırılıyor", "plan_read" => "Plan kontrol ediliyor", "task_add" or "task_set" => "Görevler güncelleniyor",
         "memory_search" => "Hatırlanıyor", "memory_save" => "Kaydediliyor", "mail_search" or "mail_read" => "E-postalar okunuyor", "mail_draft" => "Taslak yazılıyor", "calendar_read" => "Takvim kontrol ediliyor", "chat_search" or "chat_read" => "Eski sohbetlere bakılıyor", "show" => "Ekrana yansıtılıyor", "videos_latest" => "Kanal kontrol ediliyor", "media" => "Oynatıcı kontrol ediliyor", "volume" => "Ses ayarlanıyor", "window" => "Pencereler düzenleniyor", "file_find" => "Dosya aranıyor", "file_open" => "Dosya açılıyor", "remind" => "Hatırlatıcı kuruluyor", "weather" => "Hava durumuna bakılıyor", "oracle_ssh" => "Oracle VDS'ye bağlanılıyor", "antigravity_ask" => "Antigravity'ye soruluyor", "hermes_ask" => "Hermes'e soruluyor", "neo_status" => "Neo durumu kontrol ediliyor", "neo_notify" => "Neo bildirimi gönderiliyor", "video_plan" => "Video planlanıyor", _ => "İşleniyor",
     };
@@ -179,6 +180,21 @@ public static class Tools
             {
                 var summary = Need(e, "summary"); var message = Need(e, "message");
                 return Bridge("neo_notify", new { summary, message }, $"Telegram: {summary} — {message}", x => eco.NeoNotifyAsync(summary, message, x), c);
+            }),
+            new("screen_vision", "Birincil ekran görüntüsünü Gemini ile yorumlar.", Obj(new { question = S("Görsel soru") }, "question"), (e, c) =>
+            {
+                var question = Need(e, "question");
+                return Bridge("screen_vision", new { question }, $"Ekranı Gemini ile paylaş: {question}", x => eco.ScreenVisionAsync(question, k.Cloud, x), c);
+            }),
+            new("codex_run", "Codex ile proje üzerinde çalışır.", Obj(new { prompt = S("Görev"), workdir = S("Çalışma dizini") }, "prompt"), (e, c) =>
+            {
+                var prompt = Need(e, "prompt"); var workdir = Ecosystem.ValidateCodexWorkdir(e.Str("workdir"), k.Settings.Get("codex.root", ""));
+                return Bridge("codex_run", new { prompt, workdir }, $"Codex ({workdir}): {prompt}", x => eco.CodexRunAsync(prompt, workdir, x), c);
+            }),
+            new("alarm_sync", "Neo alarm ve tatil işlemleri.", Obj(new { action = new { type = "string", @enum = Ecosystem.AlarmActions }, @params = new { type = "object", description = "İşlem parametreleri" } }, "action"), (e, c) =>
+            {
+                var action = Need(e, "action"); var parameters = e.TryGetProperty("params", out var p) ? p.Clone() : JsonSerializer.SerializeToElement(new { });
+                return Bridge("alarm_sync", new { action, @params = parameters }, $"Alarm: {action} {parameters}", x => eco.AlarmSyncAsync(action, parameters, x), c);
             }),
             new("weather", "Today's and the next two days' weather for a place.", Obj(new { place = S("city; leave out for the owner's own") }), async (e, c) => { var p = e.Str("place") ?? k.Settings.Get("city"); if (string.IsNullOrWhiteSpace(p)) return "The owner's city isn't known. Ask for it."; var w = await Sky.Look(p, c); return w == null ? "No such place found." : $"{w.Place} now {w.Temp:0}°C, {Sky.Words(w.Code)}, humidity {w.Humidity}%. " + string.Join(" ", w.Days.Select((d, i) => $"{(i == 0 ? "Today" : i == 1 ? "Tomorrow" : "The day after")}: {d.Min:0} to {d.Max:0}°C, {Sky.Words(d.Code)}, {d.Rain}% chance of rain.")); }),
             new("show", "Put a comparison or a list of facts on screen while you speak. Only values you got from tools or the owner.", Obj(new { title = S("heading"), columns = new { type = "array", items = new { type = "string" } }, rows = new { type = "array", items = new { type = "array", items = new { type = "string" } } }, source = S("where the values come from") }, "title", "columns", "rows"), (e, _) =>

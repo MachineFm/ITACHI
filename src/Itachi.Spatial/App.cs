@@ -23,7 +23,7 @@ public sealed partial class App : IDisposable
     [DllImport("user32")] static extern bool ReleaseCapture();
     [DllImport("user32")] static extern bool SystemParametersInfoW(uint a, uint p, ref RECT r, uint f);
 
-    readonly Gpu _gpu = new(); readonly OverlayWindow _hub, _canvas; readonly ConcurrentQueue<Action> _ui = new(), _draw = new(); readonly AutoResetEvent _wake = new(false);
+    readonly Gpu _gpu; readonly OverlayWindow _hub, _canvas; readonly ConcurrentQueue<Action> _ui = new(), _draw = new(); readonly AutoResetEvent _wake = new(false);
     readonly Thread _thread; readonly PipeClient _core = new(); volatile bool _stop; readonly RECT _work; readonly int _w, _h; readonly bool _live; volatile bool _unseen, _rest;
     long _uiBeat = Stopwatch.GetTimestamp(), _drawBeat = Stopwatch.GetTimestamp(); readonly Dictionary<string, OverlayWindow> _touch = [];
 
@@ -34,9 +34,14 @@ public sealed partial class App : IDisposable
     string _heard = "", _said = "", _step = ""; float _capAge, _capTill, _levelTo, _histT; Spring _cap = new(0, 9, 1), _micDot = new(0, 9, 1);
     Scene? _waiting; (float, float, float, float)[] _rects = []; string[] _rectIds = [];
 
-    public App(string[] args)
+    readonly CancellationTokenSource _shutdown = new();
+    readonly Screen _primary;
+    bool _restart, _dpiChanged;
+
+    App(string[] args, Gpu gpu)
     {
-        var s = Screen.Primary; _w = s.W; _h = s.H; _work = new RECT { Right = _w, Bottom = _h }; SystemParametersInfoW(0x30, 0, ref _work, 0);
+        _gpu = gpu;
+        var s = _primary = Screen.Primary; _w = s.W; _h = s.H; _work = new RECT { Right = _w, Bottom = _h }; SystemParametersInfoW(0x30, 0, ref _work, 0);
         _live = !args.Contains("--alone"); _still = !Native.SystemParametersInfo(0x1042, 0, out var anim, 0) || anim == 0;
         _hub = new(_gpu, "ITACHI V2 hub", -10, -10, 1, 1, true) { OnMessage = Hub }; _canvas = new(_gpu, "ITACHI V2", s.X, s.Y, _w, _h, true);
         using var ready = new ManualResetEventSlim();
@@ -101,14 +106,15 @@ public sealed partial class App : IDisposable
         while (!_stop)
             try
             {
-                using var p = new NamedPipeServerStream(Control, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly); await p.WaitForConnectionAsync();
+                using var p = new NamedPipeServerStream(Control, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly); await p.WaitForConnectionAsync(_shutdown.Token);
                 using var r = new StreamReader(p, leaveOpen: true); using var w = new StreamWriter(p, leaveOpen: true) { AutoFlush = true };
-                while (await r.ReadLineAsync() is { } l)
+                while (await r.ReadLineAsync(_shutdown.Token) is { } l)
                 {
                     var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    Draw(() => { try { done.SetResult(l == "report" ? Report() : Act("command", l)); } catch (Exception e) { done.SetResult(e.Message); } }); await w.WriteLineAsync(await done.Task);
+                    Draw(() => { try { done.SetResult(l == "report" ? Report() : Act("command", l)); } catch (Exception e) { done.SetResult(e.Message); } }); await w.WriteLineAsync(await done.Task.WaitAsync(_shutdown.Token));
                 }
             }
+            catch (OperationCanceledException) when (_stop) { return; }
             catch (Exception e) when (e is IOException or ObjectDisposedException) { }
     }
     static int Tell(string[] lines)
@@ -311,6 +317,20 @@ public sealed partial class App : IDisposable
         {
             case Native.WM_APP: while (_ui.TryDequeue(out var a)) { try { a(); } catch (Exception e) { Log.Error("window", e); } } return 0;
             case Native.WM_APP + 1: Native.PostQuitMessage(1); return 0;
+            case Native.WM_DISPLAYCHANGE:
+            case Native.WM_DPICHANGED:
+                _dpiChanged |= m == Native.WM_DPICHANGED;
+                Native.SetTimer(_hub.Handle, 2, 350, 0);
+                return 0;
+            case Native.WM_TIMER when w == 2:
+            {
+                var screen = Screen.Primary;
+                if (screen.W <= 0 || screen.H <= 0) return 0;
+                Native.KillTimer(_hub.Handle, 2);
+                // The swap chain and all render targets have fixed pixel dimensions.
+                if (_dpiChanged || screen != _primary) { _restart = true; Native.PostQuitMessage(0); }
+                return 0;
+            }
             case Native.WM_HOTKEY: { var what = (int)w switch { 1 => "talk", 2 => "clear.all", 3 => "review", 4 => "approve", 5 => "decline", 6 => "hud", 7 or 8 => "type", _ => "stop" }; var at = Stopwatch.GetTimestamp(); Draw(() => { if (what == "stop" || !Late(at)) Act("keys", what); }); return 0; }
             case Native.WM_TIMER:
             {   // the old overlay once froze without leaving a trace; this one would say which half stopped
@@ -326,9 +346,27 @@ public sealed partial class App : IDisposable
         var orders = args.Where(a => !a.StartsWith('-')).ToArray();
         if (orders.Length > 0) { if (Mutex.TryOpenExisting(@"Local\" + Control, out var it)) { it.Dispose(); return Tell(orders); } Console.WriteLine("ITACHI isn't running."); return 2; }   // a command never claims the name, or it could keep the program itself from starting
         using var one = new Mutex(true, @"Local\" + Control, out var mine); if (!mine) return Tell(["hud.on"]);
-        using var app = new App(args); Program.StayLoaded(); while (Native.GetMessage(out var m, 0, 0, 0) > 0) { Native.TranslateMessage(ref m); Native.DispatchMessage(ref m); } return 0;
+        // Keep one dispatcher/compositor and the single-instance lock across display changes.
+        using var gpu = new Gpu();
+        Program.StayLoaded();
+        while (true)
+        {
+            using var app = new App(args, gpu);
+            while (Native.GetMessage(out var m, 0, 0, 0) > 0) { Native.TranslateMessage(ref m); Native.DispatchMessage(ref m); }
+            if (!app._restart) return 0;
+            if (!args.Contains("--quiet-start")) args = [.. args, "--quiet-start"];
+        }
     }
-    public void Dispose() { _stop = true; _wake.Set(); _thread.Join(1500); _core.Dispose(); foreach (var t in _touch.Values) t.Dispose(); _line?.Dispose(); _canvas.Dispose(); _hub.Dispose(); _s?.Dispose(); }
+
+    public void Dispose()
+    {
+        _stop = true; _shutdown.Cancel(); _wake.Set();
+        var stopped = _thread.Join(1500);
+        _core.Dispose();
+        foreach (var t in _touch.Values) t.Dispose();
+        _line?.Dispose(); _canvas.Dispose(); _hub.Dispose(); _s?.Dispose();
+        if (stopped) { _t.Dispose(); _e.Dispose(); }
+    }
 }
 
 public static class Program
