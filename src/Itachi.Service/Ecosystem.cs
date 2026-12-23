@@ -228,10 +228,12 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
     {
         summary = SensitiveRedactor.Redact(summary.Trim()),
         pending_action = SensitiveRedactor.Redact(pendingAction?.Trim()),
+        channel = "desktop",
         source = "itachi",
         at = DateTimeOffset.UtcNow
     };
 
+    internal const string HandoffSuccess = "Bağlam ITACHI Bulut'a aktarıldı.";
     public Task<string> PushHandoffAsync(string summary, string? pendingAction, CancellationToken ct = default)
         => HandoffAsync(HandoffPayload(summary, pendingAction), ct);
 
@@ -250,8 +252,8 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
             request.Headers.Authorization = neo.Auth;
             if (body != null) request.Content = JsonContent.Create(body);
             using var response = await (http ?? Shared).SendAsync(request, timeout.Token);
-            if (!response.IsSuccessStatusCode) return "";
-            if (body != null) return "Bağlam ITACHI Bulut'a aktarıldı.";
+            if (!response.IsSuccessStatusCode) return body == null ? "" : $"Bağlam aktarılamadı: HTTP {(int)response.StatusCode} ({response.StatusCode}).";
+            if (body != null) return HandoffSuccess;
             var data = await response.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonNode>(timeout.Token);
             CloudMind.RedactMessages(data);
             return TrimOutput(data?.ToString(), null);
@@ -354,8 +356,67 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
     public async Task<string> ScheduleCallAsync(int? delaySeconds, string? atTime, string reason, CancellationToken ct = default)
     {
         if (delaySeconds is null == string.IsNullOrWhiteSpace(atTime)) throw new ArgumentException("delay_seconds veya at_time belirtilmeli.");
-        return (await SendAsync(await NeoAsync(ct), "/api/scheduled-calls", new { delay_seconds = delaySeconds, at_time = atTime, reason = SensitiveRedactor.Redact(reason) }, ct)).ToString();
+        atTime = atTime?.Trim();
+        if (atTime is { Length: 16 } && atTime[10] == 'T') atTime = atTime.Replace('T', ' ');
+        return (await SendAsync(await NeoAsync(ct), "/api/scheduled-calls", new { delay_seconds = delaySeconds, at_time = atTime, message = SensitiveRedactor.Redact(reason) }, ct)).ToString();
     }
+
+    async Task<JsonElement?> PromiseRequestAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(settings.Get("neo.url")) || string.IsNullOrWhiteSpace(settings.Get("neo.token_file"))) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var neo = await NeoAsync(timeout.Token);
+            using var request = new HttpRequestMessage(method, neo.Url + path);
+            request.Headers.Authorization = neo.Auth;
+            if (body != null) request.Content = JsonContent.Create(body);
+            using var response = await (http ?? Shared).SendAsync(request, timeout.Token);
+            if ((int)response.StatusCode >= 500) return null;
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadAsStringAsync(timeout.Token);
+            if (string.IsNullOrWhiteSpace(json) && method != HttpMethod.Get) return JsonSerializer.SerializeToElement(new { ok = true });
+            var result = JsonSerializer.Deserialize<JsonElement>(json);
+            if (result.ValueKind == JsonValueKind.Object && result.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False)
+                throw new HttpRequestException("Oracle söz işlemini reddetti.", null, response.StatusCode);
+            return result;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        catch (HttpRequestException e) when (e.StatusCode == null) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or FormatException or ArgumentException || e is JsonException && method == HttpMethod.Get) { return null; }
+    }
+
+    internal async Task<string> PromiseListAsync(Promises local, string? status, int limit, CancellationToken ct = default)
+    {
+        limit = Math.Clamp(limit, 1, 200);
+        var path = $"/api/promises?limit={limit}";
+        if (!string.IsNullOrWhiteSpace(status)) path += "&status=" + Uri.EscapeDataString(status);
+        var result = await PromiseRequestAsync(HttpMethod.Get, path, null, ct);
+        return result is { } data ? SensitiveRedactor.Redact(data.ToString()) : JsonSerializer.Serialize(local.List(status, limit));
+    }
+
+    internal async Task<string> PromiseSaveAsync(Promises local, string text, string? owner, DateTimeOffset? dueAt, CancellationToken ct = default)
+    {
+        text = SensitiveRedactor.Redact(text.Trim());
+        if (text.Length == 0) throw new ArgumentException("Söz boş olamaz.");
+        owner = SensitiveRedactor.Redact(string.IsNullOrWhiteSpace(owner) ? "owner" : owner.Trim());
+        var result = await PromiseRequestAsync(HttpMethod.Post, "/api/promises", new { text, owner, due_at = dueAt }, ct);
+        if (result == null) return $"Söz kaydedildi (yerel): {local.Save(text, owner, dueAt).Id}";
+        var data = result.Value;
+        if (data.ValueKind == JsonValueKind.Object && data.TryGetProperty("promise", out var item)) data = item;
+        return data.ValueKind == JsonValueKind.Object && data.TryGetProperty("id", out var id)
+            ? $"Söz kaydedildi: {SensitiveRedactor.Redact(id.ToString())}" : "Söz kaydedildi.";
+    }
+
+    internal async Task<bool> PromiseDoneAsync(Promises local, string id, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var result = await PromiseRequestAsync(HttpMethod.Patch, $"/api/promises/{Uri.EscapeDataString(id)}/done", null, ct);
+        return result != null || local.Done(id);
+    }
+
     public async Task<string> NeoStatusAsync(CancellationToken ct = default)
     {
         var neo = await NeoAsync(ct);

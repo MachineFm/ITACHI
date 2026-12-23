@@ -20,6 +20,7 @@ public sealed partial class Assistant(Kernel k)
 {
     readonly Stack<(string What, Func<Task<Outcome>> Do)> _undo = new(); readonly ConcurrentDictionary<string, Func<string, Task<Outcome>>> _resume = new();
     CancellationTokenSource _run = new(); string _lastPending = "", _via = ""; readonly SemaphoreSlim _turn = new(1);
+    readonly Ecosystem _eco = new(k.Settings);
 
     static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
     static bool IsTr(string lang) => lang is not ("en" or "hi" or "hinglish");
@@ -461,6 +462,15 @@ public sealed partial class Assistant(Kernel k)
     /// <summary>Whether an answer owns up to something not having worked.</summary>
     public static bool Admits(string t) => Regex.IsMatch(t, @"(amadım|emedim|başarısız|olmadı|yapılmadı|verilmedi)|\b(not|cannot|unable|fail(ed)?|couldn|blocked|switched off|denied|nahi|nahin|permission)\b|n['’]t\b|नहीं|अनुमति", RegexOptions.IgnoreCase);
 
+    internal static string? HandoffSummary(string input, string reply)
+    {
+        var turn = input + "\n" + reply;
+        if (SensitiveRedactor.IsSensitiveWindow(turn) || SensitiveRedactor.Redact(turn) != turn) return null;
+        var summary = Regex.Replace(reply.Trim(), @"\s+", " ");
+        if (summary.Length == 0) return null;
+        return summary.Length <= 400 ? summary : summary[..(char.IsHighSurrogate(summary[398]) ? 398 : 399)] + "…";
+    }
+
     async Task<Reply> Deep(string text, string lang, CancellationToken c)
     {
         if (!k.Cortex.Available()) return new(L(lang, "Şu anda bir yapay zekâ modeline erişemiyorum. Yerel komutlar çalışıyor.", "That needs my thinking model, and none is available right now. You can set one up in settings, under AI. Direct commands still work.", "Iske liye thinking model chahiye, jo abhi available nahi hai. Seedhe commands chalenge.", "इसके लिए सोचने वाला मॉडल चाहिए, जो अभी उपलब्ध नहीं है।"), null, lang);
@@ -483,7 +493,11 @@ public sealed partial class Assistant(Kernel k)
         if (t.Length == 0) t = L(lang, "İşe yarar bir sonuç bulamadım.", "I worked on it but have nothing useful to say.", "Koshish ki, par kuch kaam ka nahi mila.", "कोशिश की, पर कुछ काम का नहीं मिला।");
         // Whatever the model says, the record of what really happened has the last word.
         if (ask == null && run.Failed > 0 && (!Admits(t) || run.Verified == 0 && Claims(t))) t = run.Verified == 0 ? L(lang, "İşlemi gerçekleştiremedim.", $"I couldn't do that. {run.Why}", $"Yeh nahi ho paya. {run.Why}", $"यह नहीं हो पाया। {run.Why}") : t + L(lang, " İşlemin bir kısmı başarısız oldu.", $" One part didn't work: {run.Why}", $" Ek hissa nahi hua: {run.Why}", $" एक हिस्सा नहीं हुआ: {run.Why}");
-        if (ask == null && thought.Steps > 0 && run.Failed == 0 && run.Verified > 0) k.Sound("done"); return new(t, shown ?? (t.Length > 150 ? Read(t) : Note(t, s: 10)), lang, "deep", deep, ask);
+        if (ask == null && thought.Steps > 0 && run.Failed == 0 && run.Verified > 0) k.Sound("done");
+        if (ask == null && run.Verified > 0 && !run.Private && !run.Tainted && !string.IsNullOrWhiteSpace(thought.Text)
+            && HandoffSummary(text, thought.Text) is { } summary)
+            _ = _eco.PushHandoffAsync(summary, null);
+        return new(t, shown ?? (t.Length > 150 ? Read(t) : Note(t, s: 10)), lang, "deep", deep, ask);
     }
 }
 

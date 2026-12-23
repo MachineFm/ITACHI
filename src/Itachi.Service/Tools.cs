@@ -15,7 +15,7 @@ public static class Tools
 {
     static object Obj(object props, params string[] required) => new { type = "object", properties = props, required };
     static object S(string d) => new { type = "string", description = d };
-    static readonly HashSet<string> Strangers = ["oracle_ssh", "antigravity_ask", "hermes_ask", "neo_status", "phone_notifications", "web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read", "screen_vision", "codex_run", "alarm_sync", "clipboard_read", "deep_think", "activity_history", "channel_handoff"];
+    static readonly HashSet<string> Strangers = ["oracle_ssh", "antigravity_ask", "hermes_ask", "neo_status", "phone_notifications", "web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read", "screen_vision", "codex_run", "alarm_sync", "clipboard_read", "deep_think", "activity_history", "promises_list", "channel_handoff"];
     public static bool Outside(string tool) => Strangers.Contains(tool);
     public static string Doing(string tool) => tool switch
     {
@@ -209,10 +209,24 @@ public static class Tools
             AskAgent("hermes_ask", "Hermes", eco.HermesAskAsync),
             new("tv_control", "ITACHI Bulut televizyonunu kontrol eder.", Obj(new { action = new { type = "string", @enum = new[] { "power", "on", "off", "vol_up", "vol_down", "mute", "youtube", "home", "back", "channel", "status" } }, arg = S("Kanal veya ek parametre") }, "action"), (e, c) => Bridge("tv_control", new { action = Need(e, "action"), arg = e.Str("arg") }, Doing("tv_control"), x => eco.TvControlAsync(Need(e, "action"), e.Str("arg"), x), c)),
             new("phone_notifications", "Telefondaki bildirimleri veya pil durumunu okur; salt okunurdur.", Obj(new { app_filter = S("Uygulama filtresi"), limit = new { type = "integer" }, battery = new { type = "boolean" } }), (e, c) => ReadPrivate("phone_notifications", x => eco.PhoneNotificationsAsync(e.Str("app_filter"), e.Num("limit") is { } n ? (int)n : null, e.Bool("battery") == true, x), c)),
-            new("schedule_call", "ITACHI Bulut üzerinden arama planlar.", Obj(new { delay_seconds = new { type = "integer" }, at_time = S("ISO veya anlaşılır tarih/saat"), reason = S("Arama nedeni") }, "reason"), (e, c) => Bridge("schedule_call", new { delay_seconds = e.Num("delay_seconds"), at_time = e.Str("at_time"), reason = Need(e, "reason") }, Doing("schedule_call"), x => eco.ScheduleCallAsync(e.Num("delay_seconds") is { } n ? (int)n : null, e.Str("at_time"), Need(e, "reason"), x), c)),
-            new("promises_list", "Açık sözleri ve taahhütleri listeler.", Obj(new { status = S("open, done veya dropped"), limit = new { type = "integer" } }), (e, c) => ReadPrivate("promises_list", _ => Task.FromResult(JsonSerializer.Serialize(k.Promises.List(e.Str("status"), e.Num("limit") is { } n ? (int)n : 50))), c)),
-            new("promise_save", "Bir taahhüdü Promise Ledger'a kaydeder.", Obj(new { text = S("Taahhüt metni"), owner = S("Sorumlu kişi"), due_at = S("Son tarih") }, "text"), (e, c) => { var text = Need(e, "text"); return Act("promise.write", new { text = SensitiveRedactor.Redact(text) }, Doing("promise_save"), _ => Task.FromResult(new Outcome(true, $"Söz kaydedildi: {k.Promises.Save(text, e.Str("owner") ?? "owner", e.Str("due_at") is { } d ? Date(d) : null).Id}", true)), c); }),
-            new("promise_done", "Bir sözü tamamlandı olarak işaretler.", Obj(new { id = S("Söz kimliği") }, "id"), (e, c) => { var id = Need(e, "id"); return Act("promise.write", new { id }, Doing("promise_done"), _ => Task.FromResult(new Outcome(k.Promises.Done(id), k.Promises.Get(id) == null ? "Söz bulunamadı." : "Söz tamamlandı.", true)), c); }),            new("neo_status", "ITACHI Bulut veya Telegram köprüsünün sağlık ve cihaz durumunu sorgular.", Obj(new { }), (_, c) =>
+            new("schedule_call", "ITACHI Bulut üzerinden arama planlar.", Obj(new { delay_seconds = new { type = "integer" }, at_time = S("YYYY-MM-DD HH:MM veya YYYY-MM-DDTHH:MM; delay_seconds ile birlikte kullanma"), message = S("Aramada okunacak mesaj") }, "message"), (e, c) => Bridge("schedule_call", new { delay_seconds = e.Num("delay_seconds"), at_time = e.Str("at_time"), message = Need(e, "message") }, Doing("schedule_call"), x => eco.ScheduleCallAsync(e.Num("delay_seconds") is { } n ? (int)n : null, e.Str("at_time"), Need(e, "message"), x), c)),
+            new("promises_list", "Açık sözleri ve taahhütleri listeler.", Obj(new { status = S("open, done veya dropped"), limit = new { type = "integer" } }), (e, c) => ReadPrivate("promises_list", x => eco.PromiseListAsync(k.Promises, e.Str("status"), e.Num("limit") is { } n ? (int)n : 50, x), c)),
+            new("promise_save", "Bir taahhüdü Promise Ledger'a kaydeder.", Obj(new { text = S("Taahhüt metni"), owner = S("Sorumlu kişi"), due_at = S("Son tarih") }, "text"), (e, c) =>
+            {
+                var text = Need(e, "text"); var owner = e.Str("owner"); var due = Date(e.Str("due_at"));
+                return Act("promise.write", new { text = SensitiveRedactor.Redact(text) }, Doing("promise_save"),
+                    async x => new Outcome(true, await eco.PromiseSaveAsync(k.Promises, text, owner, due, x), true), c);
+            }),
+            new("promise_done", "Bir sözü tamamlandı olarak işaretler.", Obj(new { id = S("Söz kimliği") }, "id"), (e, c) =>
+            {
+                var id = Need(e, "id");
+                return Act("promise.write", new { id }, Doing("promise_done"), async x =>
+                {
+                    var ok = await eco.PromiseDoneAsync(k.Promises, id, x);
+                    return new Outcome(ok, ok ? "Söz tamamlandı." : "Söz bulunamadı.", ok);
+                }, c);
+            }),
+            new("neo_status", "ITACHI Bulut veya Telegram köprüsünün sağlık ve cihaz durumunu sorgular.", Obj(new { }), (_, c) =>
                 Bridge("neo_status", new { }, Doing("neo_status"), eco.NeoStatusAsync, c)),
             new("activity_history", "Az önce için son geçişler; belirli bir an için minutesAgo ver.", Obj(new { minutesAgo = new { type = "integer", minimum = 0 } }), (e, c) =>
                 ReadPrivate("activity_history", _ =>
@@ -250,8 +264,9 @@ public static class Tools
                 var pending = SensitiveRedactor.Redact(e.Str("pendingAction"));
                 return Act("ecosystem.handoff_push", new { summary, pending }, $"Telegram'a aktar: {summary} — {pending}", async x =>
                 {
+                    run.Private = true;
                     var result = await eco.PushHandoffAsync(summary, pending, x);
-                    return new Outcome(result.Length > 0, result, result.Length > 0);
+                    return new Outcome(result == Ecosystem.HandoffSuccess, result, result == Ecosystem.HandoffSuccess);
                 }, c);
             }),
             new("neo_notify", "Yalnızca açık istek üzerine ITACHI Bulut üzerinden Telegram bildirimi gönderir.", Obj(new { summary = S("Kısa başlık"), message = S("Telegram mesajı") }, "summary", "message"), (e, c) =>

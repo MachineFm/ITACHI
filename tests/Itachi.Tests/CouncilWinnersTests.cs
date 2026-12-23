@@ -65,6 +65,7 @@ public sealed class CouncilWinnersTests
     public void Handoff_payload_is_redacted_and_shaped_for_neo()
     {
         var json = JsonSerializer.Serialize(Ecosystem.HandoffPayload("Bearer secret", "TR330006100519786457841326"));
+        Assert.Equal("desktop", JsonSerializer.Deserialize<JsonElement>(json).GetProperty("channel").GetString());
         Assert.Contains("pending_action", json);
         Assert.Contains("source", json);
         Assert.DoesNotContain("Bearer secret", json);
@@ -93,6 +94,15 @@ public sealed class CouncilWinnersTests
         var watch = Ecosystem.WatchAsync(null, async ct => { await Task.Delay(Timeout.Infinite, ct); return null; }, stop.Token);
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => watch);
+    }
+
+    [Fact]
+    public void Automatic_handoff_skips_sensitive_turns_and_bounds_summary()
+    {
+        Assert.Null(Assistant.HandoffSummary("Banka", "Tamamlandı"));
+        Assert.Null(Assistant.HandoffSummary("Bearer " + Guid.NewGuid(), "Tamamlandı"));
+        Assert.Null(Assistant.HandoffSummary("Göster", "sk-" + Guid.NewGuid()));
+        Assert.Equal(400, Assistant.HandoffSummary("Kaydet", new string('x', 500))!.Length);
     }
 
     [Fact]
