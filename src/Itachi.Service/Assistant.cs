@@ -403,14 +403,17 @@ public sealed partial class Assistant(Kernel k)
     {
         t = Regex.Replace(t, @"\s*\n+\s*", "\n"); var m = Regex.Match(t, @"^.{12,260}?[.!?।](?=\s)"); var head = m.Success ? m.Value : "Here's my view"; var rest = (m.Success ? t[m.Length..] : t).Trim();
         // A long first sentence would be cut off as a headline. Its main clause leads instead, and the whole sentence follows.
-        if (head.Length > 76) { var cut = Regex.Match(head, @"^.{24,74}?(?=,? (to|because|since|so that|but|which|while|as|and|rather than|instead of) |[,;:])"); (head, rest) = (cut.Success ? cut.Value + "." : "Here's my view", t); } var parts = new List<Part> { new Headline(head) };
+        if (head.Length > 76) { var cut = Regex.Match(head, @"^.{24,74}?(?=,? (to|because|since|so that|but|which|while|as|and|rather than|instead of) |[,;:])"); (head, rest) = (cut.Success ? cut.Value + "." : "Değerlendirmem", t); } var parts = new List<Part> { new Headline(head) };
         foreach (var p in rest.Split('\n').Take(5)) parts.Add(new Notice(p, parts.Count == 1 ? "normal" : "quiet")); return new("research", [.. parts], null, Math.Clamp(8 + t.Length / 14, 18, 75));
     }
 
     /// <summary>Decides from the request itself whether long reasoning is worth its cost. The overlay shows the deep state only when this says so.</summary>
     public static bool NeedsDepth(string t)
     {
-        var s = t.ToLowerInvariant(); if (Regex.IsMatch(s, @"^\s*(please )?(put|move|open|close|switch|place|arrange|show)\b.{0,120}\b(side|window|windows|screen|left|right)\b")) return false; // moving windows is work, not thought
+        var s = t.ToLower(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));
+        if (Regex.IsMatch(s, @"^\s*(please )?(put|move|open|close|switch|place|arrange|show)\b.{0,120}\b(side|window|windows|screen|left|right)\b")) return false;
+        if (Regex.IsMatch(s, @"^\s*[\w .#+-]{2,40}\s+(aç|kapat|sustur|kıs|artır|oynat|durdur)\s*$")) return false;
+        if (Regex.IsMatch(s, @"\b(kök neden\w*|hangisi daha iyi|karşılaştır\w*|analiz et\w*|hata ayıkla\w*|derin düşün|strateji\w*|mimari\w*|planla\w*|neden böyle|neden çalışm\w*|neden hata)\b")) return true;
         var n = Regex.Count(s, @"\b(strateji|karşılaştır|analiz et|hata ayıkla|kök neden|derin düşün|plan|strategy|analy[sz]e|compare|research|evaluate|design|architect|debug|optimi[sz]e|investigate|trade-?offs?|step by step|think (hard|deeply|carefully)|pros and cons|why (does|is|do|are)|figure out|roadmap|break ?down|prove|calculate|soch(o|kar)|tulna|yojana)\b") + Regex.Count(s, @"(योजना|तुलना|विश्लेषण|सोचकर|रणनीति)");
         return n >= 2 || n == 1 && s.Split(' ').Length >= 9 || s.Split(' ').Length > 45;
     }
