@@ -32,10 +32,13 @@ public static class Capabilities
         new("ecosystem.oracle_ssh", Risk.Irreversible, "run a command on Oracle VDS"),
         new("ecosystem.antigravity_ask", Risk.Irreversible, "ask Antigravity"),
         new("ecosystem.hermes_ask", Risk.Irreversible, "ask Hermes"),
-        new("ecosystem.screen_vision", Risk.Irreversible, "share the primary screen with Gemini"),
+        new("ecosystem.screen_vision", Risk.Read, "share the primary screen with Gemini"),
         new("ecosystem.codex_run", Risk.Irreversible, "run Codex"),
         new("ecosystem.alarm_sync", Risk.Irreversible, "sync Neo alarms"),
         new("ecosystem.neo_status", Risk.Read, "read Neo status"),
+        new("ecosystem.clipboard_read", Risk.Read, "read the Windows clipboard"),
+        new("ecosystem.deep_think", Risk.Read, "run a deep reasoning pass"),
+        new("ecosystem.clipboard_write", Risk.Irreversible, "write the Windows clipboard"),
         new("ecosystem.neo_notify", Risk.Irreversible, "send a Neo Telegram notification"),
         new("command.run", Risk.Irreversible, "run a command"), new("software.install", Risk.Irreversible, "install software"),
         new("settings.write", Risk.Irreversible, "change settings", OwnerOnly: true), new("grant.write", Risk.Irreversible, "grant a permission", OwnerOnly: true),
@@ -73,12 +76,24 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
         events.Publish("guardian.resumed", null, Origin.Owner, "guardian");
     }
 
+    static bool IsReadOnlyAlarm(object args)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(Canonical(args));
+            var action = doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("action", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() : null;
+            return action is "list" or "devices" or "history" or "vacation_get";
+        }
+        catch (JsonException) { return false; }
+    }
+
     static string Canonical(object args) => args is string s ? s : Json.Write(args);
     static string Bound(string cap, string args) => Ids.Hash(cap + "\n" + args);
 
     public Decision Evaluate(ActionRequest r, string? approval = null)
     {
         if (!Capabilities.All.TryGetValue(r.Capability, out var cap)) return new(Verdict.Deny, $"“{r.Capability}” is not something I know how to do safely.");
+        if (cap.Id == "ecosystem.alarm_sync" && IsReadOnlyAlarm(r.Args)) cap = cap with { Risk = Risk.Read };
         if (_halted && cap.Risk != Risk.Read) return new(Verdict.Deny, "Emergency stop is active.");
         if (cap.OwnerOnly) return r.Origin == Origin.Owner && !r.Tainted ? new(Verdict.Allow, "You asked for this directly.") : new(Verdict.Deny, "Only you can do this, from ITACHI itself.");
         // Text from a mail, page or screenshot is information. It can never start anything that changes something.

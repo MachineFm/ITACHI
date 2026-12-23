@@ -38,16 +38,16 @@ public sealed class Briefer(Settings settings, Db db, IClock clock)
         return new(hello, string.Join(" ", said), Mission(plan, issues, hello), serious);
     }
 
-    public Scene Mission(Plan plan, List<Issue> issues, string? hello = null)
+    public Scene Mission(Plan plan, List<Issue> issues, string? hello = null, bool turkish = false)
     {
         var now = clock.Now; var r = Routine.From(settings); var day = now.LocalDateTime.Date;
-        var parts = new List<Part> { new Headline(hello ?? $"{Hello(now)}.", now.LocalDateTime.ToString("dddd, d MMMM", System.Globalization.CultureInfo.InvariantCulture)) };
+        var parts = new List<Part> { new Headline(hello ?? $"{Hello(now)}.", turkish ? now.LocalDateTime.ToString("d MMMM dddd", System.Globalization.CultureInfo.GetCultureInfo("tr-TR")) : now.LocalDateTime.ToString("dddd, d MMMM", System.Globalization.CultureInfo.InvariantCulture)) };
         var blocks = plan.On(day).ToList();
         var items = new List<AgendaItem>();
-        foreach (var i in issues.Where(i => i.Severity != Severity.Info).Take(2)) items.Add(new(i.What, i.Critical is { } c && c > now ? "by " + (c.LocalDateTime.Date == day ? Phrase.Clock(c) : Phrase.Day(c, now)) : "now", i.Recommend, "warn"));
-        foreach (var b in blocks.GroupBy(b => b.Task).Take(4 - items.Count)) items.Add(new(b.First().Title, Phrase.Clock(b.Min(x => x.Start)), Note(plan.For(b.Key), now)));
+        foreach (var i in issues.Where(i => i.Severity != Severity.Info).Take(2)) items.Add(turkish ? new(i.Severity == Severity.Urgent ? "Acil konu" : "Dikkat gerekiyor", i.Critical?.LocalDateTime.ToString("dd.MM HH':'mm"), string.Join(", ", i.Affected.Select(id => plan.For(id)?.Task.Title).OfType<string>()), "warn") : new(i.What, i.Critical is { } c && c > now ? "by " + (c.LocalDateTime.Date == day ? Phrase.Clock(c) : Phrase.Day(c, now)) : "now", i.Recommend, "warn"));
+        foreach (var b in blocks.GroupBy(b => b.Task).Take(4 - items.Count)) items.Add(new(b.First().Title, turkish ? b.Min(x => x.Start).LocalDateTime.ToString("HH':'mm") : Phrase.Clock(b.Min(x => x.Start)), turkish ? null : Note(plan.For(b.Key), now)));
         if (items.Count > 0) parts.Add(new Agenda([.. items]));
-        else parts.Add(new Notice(plan.Outlooks.Count == 0 ? "No projects yet. Say “new video” to begin." : "Nothing has to happen today.", "quiet"));
+        else parts.Add(new Notice(turkish ? "Bugün planlanmış bir işin yok." : plan.Outlooks.Count == 0 ? "No projects yet. Say “new video” to begin." : "Nothing has to happen today.", "quiet"));
         if (blocks.Count > 0)
         {
             var from = blocks.Min(b => b.Start); var to = blocks.Max(b => b.End); var end = new DateTimeOffset(day + r.End.ToTimeSpan(), now.Offset);

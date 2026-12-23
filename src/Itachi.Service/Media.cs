@@ -24,6 +24,11 @@ public static class Media
         var now = k.Clock.Now; DateTime? day = Regex.IsMatch(when, @"yesterday|kal|कल", RegexOptions.IgnoreCase) ? now.LocalDateTime.Date.AddDays(-1) : Regex.IsMatch(when, @"today|aaj|आज", RegexOptions.IgnoreCase) ? now.LocalDateTime.Date : null;
         var opt = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true }; var dirs = Folders(k).ToList();
         var f = Latest(k, day, opt);
+        if (lang is not ("en" or "hi" or "hinglish"))
+        {
+            if (f.Count == 0) return new(dirs.Count == 0 ? "Ayarlardan kayıt klasörünü ekle." : "Aradığın kaydı bulamadım.", null, lang);
+            return new($"Son kayıt: {f[0].Name}.", new("notice", [new Agenda([.. f.Select(x => new AgendaItem(x.Name, x.LastWriteTime.ToString("dd.MM.yyyy HH':'mm"), $"{x.Length / 1e9:0.0} GB, {x.Directory!.Name}"))], "Kayıtlar")], null, 14), lang);
+        }
         if (f.Count == 0) return new(dirs.Count == 0 ? "I don't know where your recordings are. Add the folder in settings." : $"No recording{(day != null ? " from that day" : "")} in {Phrase.List(dirs.Select(Path.GetFileName)!)}.", null, lang);
         return new($"The latest is {f[0].Name}, from {Phrase.Ago(f[0].LastWriteTime, now)}.", new("notice", [new Agenda([.. f.Select(x => new AgendaItem(x.Name, Phrase.Ago(x.LastWriteTime, now), $"{x.Length / 1e9:0.0} GB in {x.Directory!.Name}"))], "Recordings")], null, 14), lang);
     }

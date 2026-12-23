@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Windows.Forms;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Net.Http.Headers;
@@ -126,6 +127,53 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
         if (parameters.ValueKind != JsonValueKind.Object) throw new ArgumentException("Alarm parametreleri nesne olmalı.");
         var result = await SendAsync(await NeoAsync(ct), "/api/alarm-sync", new { action, @params = parameters }, ct);
         return TrimOutput(result.ToString(), null);
+    }
+
+    internal const int ClipboardLimit = 8000;
+
+    internal static string ClipboardText(string text)
+    {
+        if (text.Length <= ClipboardLimit) return text;
+        int end = char.IsHighSurrogate(text[ClipboardLimit - 1]) ? ClipboardLimit - 1 : ClipboardLimit;
+        return text[..end];
+    }
+
+    internal static void ValidateClipboard(string text)
+    {
+        if (string.IsNullOrEmpty(text) || text.Contains('\0') || text.Length > ClipboardLimit)
+            throw new ArgumentException($"Pano için 1 ile {ClipboardLimit} karakter arasında geçerli bir metin gerekli.");
+    }
+
+    internal static Task<string> ClipboardRead(CancellationToken ct) => ClipboardOnSta(() =>
+    {
+        var text = Clipboard.GetText(TextDataFormat.UnicodeText);
+        if (text.Length == 0) throw new InvalidOperationException("Panoda metin yok.");
+        return ClipboardText(text);
+    }, ct);
+
+    internal static Task<string> ClipboardWrite(string text, CancellationToken ct)
+    {
+        ValidateClipboard(text);
+        return ClipboardOnSta(() =>
+        {
+            Clipboard.SetText(text, TextDataFormat.UnicodeText);
+            return "Metni panoya kopyaladım.";
+        }, ct);
+    }
+
+    internal static Task<string> ClipboardOnSta(Func<string> work, CancellationToken ct)
+    {
+        var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { ct.ThrowIfCancellationRequested(); result.SetResult(work()); }
+            catch (OperationCanceledException) { result.SetCanceled(ct); }
+            catch (InvalidOperationException e) { result.SetException(e); }
+            catch (Exception e) { result.SetException(new InvalidOperationException("Windows panosuna erişemedim.", e)); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return result.Task;
     }
 
     static byte[] CapturePrimary()

@@ -196,6 +196,8 @@ public static class Router
         if (Regex.IsMatch(t, @"^((müziği|videoyu|şarkıyı|oynatmayı) )?(durdur|duraklat)$")) return I("media.pause", "hold");
         if (Regex.IsMatch(t, @"^((müziği|videoyu|şarkıyı) )?(oynat|devam ettir)$") || t is "devam et" or "müziği aç") return I("media.pause", "play");
         if (Regex.IsMatch(t, @"^(bir )?sonraki( şarkı| parça| video|ne geç)?$")) return I("media.skip", "next");
+        if (t is "hatırlatıcılarım" or "hatırlatıcıları listele") return I("remind.list");
+        if (Regex.IsMatch(t, @"^\d{1,4} (saniye|dakika|saat) sonra (.+ )?hatırlat$")) return I("remind");
         if (t is "saat kaç" or "saat kaç şimdi" or "şu an saat kaç") return I("time");
         if (t is "hava durumu" or "hava nasıl" or "bugün hava nasıl" or "bugün hava durumu" or "hava durumu nasıl") return I("weather");
         if (t is "bugün ne var" or "bugün planım ne" or "planım ne" or "bugünkü planım ne") return I("agenda");

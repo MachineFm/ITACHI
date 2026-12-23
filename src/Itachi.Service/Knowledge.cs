@@ -20,7 +20,7 @@ public static partial class Knowledge
 
     public static async Task<Article?> Look(string topic, string lang, CancellationToken c = default)
     {
-        var wl = lang == "hi" ? "hi" : "en";
+        var wl = lang switch { "hi" => "hi", "en" or "hinglish" => "en", _ => "tr" };
         var find = await Get($"https://{wl}.wikipedia.org/w/api.php?action=query&list=search&srsearch={Enc(topic)}&srlimit=1&format=json", c);
         var hits = find.GetProperty("query").GetProperty("search"); if (hits.GetArrayLength() == 0) return wl == "hi" ? await Look(topic, "en", c) : null;
         var title = hits[0].Str("title")!;
