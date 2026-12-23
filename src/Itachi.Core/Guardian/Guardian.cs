@@ -191,14 +191,14 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
         try { o = await execute(both.Token); }
         catch (OperationCanceledException) { o = new(false, _halted ? "Stopped by you." : "Cancelled."); }
         catch (Exception e) { o = new(false, e.Message); }
-        Log(id, o.Ok ? o.Verified ? "verified" : "done-unverified" : "failed", r.Capability, r.Origin, r.Trigger, r.Objective, new { o.Message, o.Evidence });
-        events.Publish("action.finished", new { id, r.Capability, summary, o.Ok, o.Verified, o.Message }, r.Origin, "guardian");
+        Log(id, o.Ok ? o.Verified ? "verified" : "done-unverified" : "failed", r.Capability, r.Origin, r.Trigger, r.Objective, new { Message = Itachi.Core.Security.SensitiveRedactor.Redact(o.Message), o.Evidence });
+        events.Publish("action.finished", new { id, r.Capability, summary = Itachi.Core.Security.SensitiveRedactor.Redact(summary), o.Ok, o.Verified, Message = Itachi.Core.Security.SensitiveRedactor.Redact(o.Message) }, r.Origin, "guardian");
         return o;
     }
 
     void Log(string action, string phase, string capability, Origin origin, string trigger, string objective, object detail) => db.Tx(() =>
     {
-        var at = clock.Now; var body = Json.Write(detail);
+        var at = clock.Now; var body = Itachi.Core.Security.SensitiveRedactor.Redact(Json.Write(detail));
         var prev = db.Scalar("SELECT hash FROM ledger ORDER BY seq DESC LIMIT 1") as string ?? "genesis";
         var hash = Chain(prev, action, at.ToUnixTimeMilliseconds(), phase, capability, origin.ToString().ToLowerInvariant(), trigger, objective, body);
         db.Exec("INSERT INTO ledger(action,at,phase,capability,origin,trigger,objective,detail,prev,hash) VALUES($action,$at,$phase,$capability,$origin,$trigger,$objective,$body,$prev,$hash)", new { action, at, phase, capability, origin, trigger, objective, body, prev, hash });
