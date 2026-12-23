@@ -251,7 +251,7 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
             if (body != null) request.Content = JsonContent.Create(body);
             using var response = await (http ?? Shared).SendAsync(request, timeout.Token);
             if (!response.IsSuccessStatusCode) return "";
-            if (body != null) return "Bağlam Neo'ya aktarıldı.";
+            if (body != null) return "Bağlam ITACHI Bulut'a aktarıldı.";
             var data = await response.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonNode>(timeout.Token);
             CloudMind.RedactMessages(data);
             return TrimOutput(data?.ToString(), null);
@@ -327,7 +327,7 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
     {
         var url = Required("neo.url").TrimEnd('/');
         var token = (await File.ReadAllTextAsync(Required("neo.token_file"), ct)).Trim();
-        if (token.Length == 0) throw new InvalidOperationException("Neo erişim belirteci boş.");
+        if (token.Length == 0) throw new InvalidOperationException("ITACHI Bulut erişim belirteci boş.");
         return (url, new AuthenticationHeaderValue("Bearer", token));
     }
 
@@ -341,6 +341,21 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
         return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
     }
 
+    public async Task<string> TvControlAsync(string action, string? arg = null, CancellationToken ct = default)
+    {
+        if (!new[] { "power", "on", "off", "vol_up", "vol_down", "mute", "youtube", "home", "back", "channel", "status" }.Contains(action)) throw new ArgumentException("Geçersiz TV işlemi.");
+        return (await SendAsync(await NeoAsync(ct), "/api/quick", new { action = "tv", tv_action = action, arg }, ct)).ToString();
+    }
+    public async Task<string> PhoneNotificationsAsync(string? appFilter, int? limit, bool battery, CancellationToken ct = default)
+    {
+        object body = battery ? new { action = "phone_battery" } : new { action = "phone_notifications", app_filter = appFilter, limit };
+        return (await SendAsync(await NeoAsync(ct), "/api/quick", body, ct)).ToString();
+    }
+    public async Task<string> ScheduleCallAsync(int? delaySeconds, string? atTime, string reason, CancellationToken ct = default)
+    {
+        if (delaySeconds is null == string.IsNullOrWhiteSpace(atTime)) throw new ArgumentException("delay_seconds veya at_time belirtilmeli.");
+        return (await SendAsync(await NeoAsync(ct), "/api/scheduled-calls", new { delay_seconds = delaySeconds, at_time = atTime, reason = SensitiveRedactor.Redact(reason) }, ct)).ToString();
+    }
     public async Task<string> NeoStatusAsync(CancellationToken ct = default)
     {
         var neo = await NeoAsync(ct);
@@ -359,10 +374,10 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
         var claim = await SendAsync(neo, $"/api/nodes/{node}/claim", new { request_id = $"{node}-{id}" }, ct);
         var job = claim.GetProperty("job");
         if (job.ValueKind != JsonValueKind.Object || job.GetProperty("id").GetInt64() != id)
-            throw new InvalidOperationException("Neo beklenen işi vermedi; bildirim tamamlanmadı.");
+            throw new InvalidOperationException("ITACHI Bulut beklenen işi vermedi; bildirim tamamlanmadı.");
         var completed = await SendAsync(neo, $"/api/jobs/{id}/complete", new { node_id = node, status = "completed", result = message }, ct);
         if (completed.GetProperty("status").GetString() != "completed")
-            throw new InvalidOperationException("Neo işin tamamlandığını doğrulamadı.");
-        return "Neo bildirimi Telegram kuyruğuna aldı; teslimat doğrulanmadı.";
+            throw new InvalidOperationException("ITACHI Bulut işin tamamlandığını doğrulamadı.");
+        return "ITACHI Bulut bildirimi Telegram kuyruğuna aldı; teslimat doğrulanmadı.";
     }
 }

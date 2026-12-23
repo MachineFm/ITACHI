@@ -52,6 +52,7 @@ public sealed class Kernel : IDisposable
     public Chats Chats { get; }
     public Workflows Workflows { get; }
     public Reminders Reminders { get; }
+    public Promises Promises { get; }
     /// <summary>How many of ITACHI's own windows can be closed right now, as the screen reports it; -1 when it doesn't say.</summary>
     public int Panels { get; set; } = -1;
     public Connectors? Connectors { get; set; }
@@ -74,7 +75,7 @@ public sealed class Kernel : IDisposable
         Briefer = new(Settings, Db, Clock); Attention = new(Db, Settings, Clock); Keeper = new(Settings, Attention, Clock); Predictor = new(Memory); Secrets = new(Path.Combine(data, "secrets")); Usage = new(Db, Settings, Clock);
         if (Settings.Get("models.folder") is { Length: > 0 } models && Directory.Exists(models)) Paths.Models = models; Cloud = new(Settings, Secrets, Usage); Local = new(Settings); Local.Loading += () => { if (Clock.Now < TalkingUntil) Core("step", "Loading the local model"); }; Cortex = new(minds?.Invoke(this) ?? [Local, Cloud], Settings, Usage);
         Pipe = new(Handle); Pipe.Failed += (w, e) => Log.Error("pipe " + w, e); Events.Failed += (w, e) => Log.Error("event " + w, e);
-        Hands = new(new PipePointer(Pipe)); Assistant = new(this); Explainer = new(this); Chats = new(this); Workflows = new(this); Reminders = new(this); MoreTools.AddRange(Chats.Tools());
+        Hands = new(new PipePointer(Pipe)); Assistant = new(this); Explainer = new(this); Chats = new(this); Workflows = new(this); Reminders = new(this); Promises = new(Db, Clock); MoreTools.AddRange(Chats.Tools());
     }
 
     sealed class PipePointer(PipeServer pipe) : IPointer
@@ -114,7 +115,7 @@ public sealed class Kernel : IDisposable
 
     // ---- requests from the overlay, the command line and the settings window
     public void On(string method, Func<JsonElement, Task<object?>> f) => _calls[method] = f;
-    async Task<object?> Handle(string method, JsonElement a) => _calls.TryGetValue(method, out var f) ? await f(a) : throw new KeyNotFoundException($"Unknown request “{method}”.");
+    async Task<object?> Handle(string method, JsonElement a) => _calls.TryGetValue(method, out var f) ? await f(a) : throw new KeyNotFoundException($"Unknown request â€œ{method}â€.");
 
     public void Dispose() { Shutdown.Cancel(); Shutdown.Dispose(); Pipe.Dispose(); Local.Dispose(); Db.Dispose(); }
 }

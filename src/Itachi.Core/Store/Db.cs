@@ -150,5 +150,9 @@ static class Schema
         CREATE TABLE reminders(id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL, lang TEXT NOT NULL, state TEXT NOT NULL, created INTEGER NOT NULL);
         CREATE INDEX ix_reminders_state ON reminders(state, at);
         """,
+        """
+        CREATE TABLE promises(id TEXT PRIMARY KEY, text TEXT NOT NULL, owner TEXT NOT NULL, due_at INTEGER, status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+        CREATE INDEX ix_promises_status_due ON promises(status, due_at);
+        """,
     ];
 }

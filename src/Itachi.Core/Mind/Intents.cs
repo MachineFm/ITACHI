@@ -184,27 +184,37 @@ public static class Router
         return Match(t, lang);
     }
 
+    static readonly CultureInfo TrCulture = CultureInfo.GetCultureInfo("tr-TR");
+    static readonly Regex TrVolUp = new(@"^ses(i)? (biraz )?(arttır|artır|yükselt|aç)$", RegexOptions.Compiled);
+    static readonly Regex TrVolDown = new(@"^ses(i)? (biraz )?(azalt|kıs|düşür|indir)$", RegexOptions.Compiled);
+    static readonly Regex TrPause = new(@"^((müziği|videoyu|şarkıyı|oynatmayı) )?(durdur|duraklat)$", RegexOptions.Compiled);
+    static readonly Regex TrPlay = new(@"^((müziği|videoyu|şarkıyı) )?(oynat|devam ettir)$", RegexOptions.Compiled);
+    static readonly Regex TrNext = new(@"^(bir )?sonraki( şarkı| parça| video|ne geç)?$", RegexOptions.Compiled);
+    static readonly Regex TrRemind = new(@"^\d{1,4} (saniye|dakika|saat) sonra (.+ )?hatırlat$", RegexOptions.Compiled);
+    static readonly Regex TrApp = new(@"^(?<app>[\w+.# -]{2,40}?)(?:['’]y?[ıiuü])? (aç|kapat)$", RegexOptions.Compiled);
+    static readonly Regex TrMulti = new(@"\b(ve|sonra|aç|kapat) ", RegexOptions.Compiled);
+
     static Intent? TurkishFast(string text)
     {
         var raw = text.TrimEnd('?', '.', '!', ' ');
-        var t = raw.ToLower(CultureInfo.GetCultureInfo("tr-TR"));
+        var t = raw.ToLower(TrCulture);
         static Intent I(string name, string? key = null, string value = "1") =>
             new(name, "tr", key == null ? new() : new() { [key] = value });
-        if (Regex.IsMatch(t, @"^ses(i)? (biraz )?(arttır|artır|yükselt|aç)$")) return I("volume", "dir", "up");
-        if (Regex.IsMatch(t, @"^ses(i)? (biraz )?(azalt|kıs|düşür|indir)$")) return I("volume", "dir", "down");
+        if (TrVolUp.IsMatch(t)) return I("volume", "dir", "up");
+        if (TrVolDown.IsMatch(t)) return I("volume", "dir", "down");
         if (t is "sesi kapat" or "ses kapat" or "sesi sustur" or "sessize al" or "sesi sessize al") return I("volume", "dir", "mute");
-        if (Regex.IsMatch(t, @"^((müziği|videoyu|şarkıyı|oynatmayı) )?(durdur|duraklat)$")) return I("media.pause", "hold");
-        if (Regex.IsMatch(t, @"^((müziği|videoyu|şarkıyı) )?(oynat|devam ettir)$") || t is "devam et" or "müziği aç") return I("media.pause", "play");
-        if (Regex.IsMatch(t, @"^(bir )?sonraki( şarkı| parça| video|ne geç)?$")) return I("media.skip", "next");
+        if (TrPause.IsMatch(t)) return I("media.pause", "hold");
+        if (TrPlay.IsMatch(t) || t is "devam et" or "müziği aç") return I("media.pause", "play");
+        if (TrNext.IsMatch(t)) return I("media.skip", "next");
         if (t is "hatırlatıcılarım" or "hatırlatıcıları listele") return I("remind.list");
-        if (Regex.IsMatch(t, @"^\d{1,4} (saniye|dakika|saat) sonra (.+ )?hatırlat$")) return I("remind");
+        if (TrRemind.IsMatch(t)) return I("remind");
         if (t is "saat kaç" or "saat kaç şimdi" or "şu an saat kaç") return I("time");
         if (t is "hava durumu" or "hava nasıl" or "bugün hava nasıl" or "bugün hava durumu" or "hava durumu nasıl") return I("weather");
         if (t is "bugün ne var" or "bugün planım ne" or "planım ne" or "bugünkü planım ne") return I("agenda");
         if (t is "sessiz mod" or "sessiz mod aç" or "sessiz modu aç" or "sessiz moda geç" or "sessize geç") return I("quiet.on", "mode", "quiet");
         if (t is "sessiz mod kapat" or "sessiz modu kapat" or "sessiz moddan çık") return I("quiet.off");
-        var m = Regex.Match(t, @"^(?<app>[\w+.# -]{2,40}?)(?:['’]y?[ıiuü])? (aç|kapat)$");
-        if (!m.Success || Regex.IsMatch(t, @"\b(ve|sonra|aç|kapat) ") || Join.IsMatch(t)) return null;
+        var m = TrApp.Match(t);
+        if (!m.Success || TrMulti.IsMatch(t) || Join.IsMatch(t)) return null;
         var app = raw[..m.Groups["app"].Length].Trim();
         return t.EndsWith("aç") ? I("app.open", "app", app) : new("window", "tr", new() { ["app"] = app, ["op"] = "close" });
     }
