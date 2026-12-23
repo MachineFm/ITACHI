@@ -56,6 +56,8 @@ public sealed class Kernel : IDisposable
     public int Panels { get; set; } = -1;
     public Connectors? Connectors { get; set; }
     public Presence? Presence { get; set; }
+    internal readonly CancellationTokenSource Shutdown = new();
+    public ActivityTimeline Activity { get; } = new();
     public List<Core.Planning.Span> Busy { get; set; } = [];
     public List<Tool> MoreTools { get; } = [];
     public DateTimeOffset Started { get; }
@@ -114,5 +116,5 @@ public sealed class Kernel : IDisposable
     public void On(string method, Func<JsonElement, Task<object?>> f) => _calls[method] = f;
     async Task<object?> Handle(string method, JsonElement a) => _calls.TryGetValue(method, out var f) ? await f(a) : throw new KeyNotFoundException($"Unknown request “{method}”.");
 
-    public void Dispose() { Pipe.Dispose(); Local.Dispose(); Db.Dispose(); }
+    public void Dispose() { Shutdown.Cancel(); Shutdown.Dispose(); Pipe.Dispose(); Local.Dispose(); Db.Dispose(); }
 }

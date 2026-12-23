@@ -64,6 +64,14 @@ public sealed partial class HandsService
         EnumChildWindows(h, (x, _) => !(found = Win.Class(x).StartsWith("Chrome_")), 0); return found;
     }
 
+    // No focus, screenshots or changes to the interactive numbered-target cache.
+    public static string WatchText(nint h)
+    {
+        Guard(h);
+        var controls = Things(h);
+        return string.Join("\n", controls.Concat(Words(h, controls)).Select(t => t.Name));
+    }
+
     static List<Target> Words(nint h, List<Target> things)
     {
         var list = new List<Target>(); if (!Win.GetWindowRect(h, out var win)) return list; IUIAutomationElementArray? all = null; var req = Uia.Auto.CreateCacheRequest(); foreach (var p in Props) req.AddProperty(p);

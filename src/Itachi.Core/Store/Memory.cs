@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
+using Itachi.Core.Security;
+
 namespace Itachi.Core.Store;
 
 public sealed record Entity(string Id, string Kind, string Name);
@@ -25,6 +27,7 @@ public sealed partial class Memory(Db db, EventLog events, IClock clock)
 
     public Entity Entity(string kind, string name)
     {
+        name = SensitiveRedactor.Redact(name);
         var norm = Norm(name);
         if (norm.Length == 0) throw new ArgumentException("An entity needs a name.");
         db.Exec("INSERT INTO entities VALUES($id,$kind,$name,$norm,$now) ON CONFLICT(kind,norm) DO NOTHING", new { id = Ids.New(kind[..Math.Min(3, kind.Length)]), kind, name = name.Trim(), norm, now = clock.Now });
@@ -66,7 +69,10 @@ public sealed partial class Memory(Db db, EventLog events, IClock clock)
     /// </summary>
     public (Fact Fact, Contradiction? Conflict) Learn(string entity, string key, string value, Certainty certainty, double confidence, Origin origin, string source, DateTimeOffset? expires = null, string? why = null)
     {
-        key = Norm(key);
+        key = Norm(SensitiveRedactor.Redact(key));
+        value = SensitiveRedactor.Redact(value);
+        source = SensitiveRedactor.Redact(source);
+        if (why != null) why = SensitiveRedactor.Redact(why);
         // Outside content can be observed, never "confirmed": only the owner or verified system state can confirm.
         if (origin is Origin.External or Origin.Model && certainty == Certainty.Confirmed) certainty = Certainty.Proposed;
         var now = clock.Now;

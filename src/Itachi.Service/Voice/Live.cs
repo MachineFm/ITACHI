@@ -6,6 +6,8 @@ using Itachi.Core;
 using Itachi.Core.Store;
 using Itachi.Service;
 
+using Itachi.Core.Security;
+
 namespace Itachi.Voice;
 
 /// <summary>Lets a new connection continue an earlier conversation. Handles belong to one model and last two hours.</summary>
@@ -78,7 +80,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         var f = new JsonArray(); foreach (var t in tools) f.Add(new JsonObject { ["name"] = t.Name, ["description"] = t.What, ["parametersJsonSchema"] = JsonSerializer.SerializeToNode(t.Parameters, Json.Options) });
         return new() { ["setup"] = new JsonObject
         {
-            ["model"] = "models/" + model, ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = system }) },
+            ["model"] = "models/" + model, ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = SensitiveRedactor.Redact(system) }) },
             ["generationConfig"] = new JsonObject { ["responseModalities"] = new JsonArray("AUDIO"), ["speechConfig"] = new JsonObject { ["voiceConfig"] = new JsonObject { ["prebuiltVoiceConfig"] = new JsonObject { ["voiceName"] = voice } } } },
             ["tools"] = f.Count == 0 ? new JsonArray() : new JsonArray(new JsonObject { ["functionDeclarations"] = f }),
             ["realtimeInputConfig"] = new JsonObject { ["automaticActivityDetection"] = new JsonObject { ["prefixPaddingMs"] = 160, ["silenceDurationMs"] = 500 } },
@@ -90,7 +92,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
     public Task Hear(float[] frame) { var b = new byte[frame.Length * 2]; for (int i = 0; i < frame.Length; i++) BitConverter.TryWriteBytes(b.AsSpan(i * 2), (short)(Math.Clamp(frame[i], -1, 1) * 32767)); _bytesIn += b.Length; return Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Convert.ToBase64String(b), ["mimeType"] = "audio/pcm;rate=16000" } } }, _stop.Token); }
     public Task EndAudio() => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audioStreamEnd"] = true } }, _stop.Token);
     /// <summary>Gives the model something to say or answer, from ITACHI rather than from the microphone.</summary>
-    public Task Tell(string text) => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["text"] = text } }, _stop.Token);
+    public Task Tell(string text) => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["text"] = SensitiveRedactor.Redact(text) } }, _stop.Token);
 
     static async Task<JsonElement?> Receive(ClientWebSocket ws, CancellationToken c)
     {
@@ -152,6 +154,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
     {
         var id = f.Str("id") ?? ""; var name = f.Str("name") ?? ""; using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token); lock (_calls) _calls[id] = cts; string r;
         try { r = Run == null ? "Kullanılamıyor." : await Run(name, f.TryGetProperty("args", out var a) ? a : Json.Element(new { }), cts.Token); } catch (OperationCanceledException) { return; } catch (Exception e) { r = "Başarısız: " + e.Message; } finally { lock (_calls) _calls.Remove(id); }
+        r = SensitiveRedactor.Redact(r);
         try { await Send(new JsonObject { ["toolResponse"] = new JsonObject { ["functionResponses"] = new JsonArray(new JsonObject { ["id"] = id, ["name"] = name, ["response"] = new JsonObject { ["result"] = r.Length > 7000 ? r[..7000] : r }, ["scheduling"] = "WHEN_IDLE" }) } }, _stop.Token); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
     }
     public void Close() { _stop.Cancel(); var ws = _ws; _ws = null; try { ws?.Abort(); } catch (ObjectDisposedException) { } lock (_calls) foreach (var c in _calls.Values) c.Cancel(); }

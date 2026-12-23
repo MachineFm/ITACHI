@@ -128,7 +128,11 @@ public sealed class Host : IDisposable
     Task Watch()
     {
         var now = k.Clock.Now; if (now - _wordsAt > TimeSpan.FromMinutes(5)) { _words = k.ProjectWords(); _wordsAt = now; }
-        var p = k.Presence = k.Eyes.Look(_words, now); var mode = k.Attention.Mode(p).Mode; if (p.IdleSeconds > 600) _left = now;
+        var p = k.Presence = k.Eyes.Look(_words, now); var mode = k.Attention.Mode(p).Mode;
+        var window = p.Activity.Window;
+        if (mode is Quiet.Privacy or Quiet.Recording || k.Guardian.Halted) k.Activity.Record(now, null, null);
+        else k.Activity.Record(now, window.App, window.Title);
+        if (p.IdleSeconds > 600) _left = now;
         var heavy = mode is Quiet.Gaming or Quiet.Recording ? k.Attention.Mode(p).Why ?? "you asked for quiet" : p.RenderingNow && k.Settings.Flag("yield.render") ? "a render is running" : null;
         if (heavy != k.Local.Suspended) { k.Local.Suspend(heavy); k.Events.Publish("model.yielded", new { on = heavy != null, why = heavy }); }
         var hide = mode is Quiet.Recording or Quiet.Privacy; if (hide != _hidden) { _hidden = hide; k.Pipe.Broadcast("hide", new { on = hide }); }

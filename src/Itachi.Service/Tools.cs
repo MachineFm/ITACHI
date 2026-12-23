@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Itachi.Core;
+using Itachi.Core.Security;
 using Itachi.Core.Guardian;
 using Itachi.Core.Mind;
 using Itachi.Core.Planning;
@@ -13,14 +14,15 @@ public static class Tools
 {
     static object Obj(object props, params string[] required) => new { type = "object", properties = props, required };
     static object S(string d) => new { type = "string", description = d };
-    static readonly HashSet<string> Strangers = ["oracle_ssh", "antigravity_ask", "hermes_ask", "neo_status", "web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read", "screen_vision", "codex_run", "alarm_sync", "clipboard_read", "deep_think"];
+    static readonly HashSet<string> Strangers = ["oracle_ssh", "antigravity_ask", "hermes_ask", "neo_status", "web_read", "news_search", "mail_search", "mail_read", "screen_look", "github_search", "github_mine", "drive_search", "videos_latest", "calendar_read", "channel_read", "chat_search", "chat_read", "screen_vision", "codex_run", "alarm_sync", "clipboard_read", "deep_think", "activity_history", "channel_handoff"];
     public static bool Outside(string tool) => Strangers.Contains(tool);
     public static string Doing(string tool) => tool switch
     {
+        "activity_history" => "Uygulama geçmişi okunuyor",
         "clipboard_read" => "Pano okunuyor", "clipboard_write" => "Panoya yazılıyor", "deep_think" => "Ayrıntılı düşünüyorum",
         "screen_vision" => "Ekran inceleniyor", "codex_run" => "Codex çalıştırılıyor", "alarm_sync" => "Alarmlar eşitleniyor",
         "web_read" => "Sayfa okunuyor", "news_search" => "Haberlere bakılıyor", "look_up" => "Araştırılıyor", "github_search" => "GitHub aranıyor", "app_open" => "Uygulama açılıyor", "page_open" => "Sayfa açılıyor", "press" => "Tıklanıyor", "type_text" => "Yazılıyor", "screen_look" => "Ekrana bakılıyor", "scroll" => "Kaydırılıyor", "plan_read" => "Plan kontrol ediliyor", "task_add" or "task_set" => "Görevler güncelleniyor",
-        "memory_search" => "Hatırlanıyor", "memory_save" => "Kaydediliyor", "mail_search" or "mail_read" => "E-postalar okunuyor", "mail_draft" => "Taslak yazılıyor", "calendar_read" => "Takvim kontrol ediliyor", "chat_search" or "chat_read" => "Eski sohbetlere bakılıyor", "show" => "Ekrana yansıtılıyor", "videos_latest" => "Kanal kontrol ediliyor", "media" => "Oynatıcı kontrol ediliyor", "volume" => "Ses ayarlanıyor", "window" => "Pencereler düzenleniyor", "file_find" => "Dosya aranıyor", "file_open" => "Dosya açılıyor", "remind" => "Hatırlatıcı kuruluyor", "weather" => "Hava durumuna bakılıyor", "oracle_ssh" => "Oracle VDS'ye bağlanılıyor", "antigravity_ask" => "Antigravity'ye soruluyor", "hermes_ask" => "Hermes'e soruluyor", "neo_status" => "Neo durumu kontrol ediliyor", "neo_notify" => "Neo bildirimi gönderiliyor", "video_plan" => "Video planlanıyor", _ => "İşleniyor",
+        "memory_search" => "Hatırlanıyor", "memory_save" => "Kaydediliyor", "mail_search" or "mail_read" => "E-postalar okunuyor", "mail_draft" => "Taslak yazılıyor", "calendar_read" => "Takvim kontrol ediliyor", "chat_search" or "chat_read" => "Eski sohbetlere bakılıyor", "show" => "Ekrana yansıtılıyor", "videos_latest" => "Kanal kontrol ediliyor", "media" => "Oynatıcı kontrol ediliyor", "volume" => "Ses ayarlanıyor", "window" => "Pencereler düzenleniyor", "file_find" => "Dosya aranıyor", "file_open" => "Dosya açılıyor", "remind" => "Hatırlatıcı kuruluyor", "weather" => "Hava durumuna bakılıyor", "oracle_ssh" => "Oracle VDS'ye bağlanılıyor", "antigravity_ask" => "Antigravity'ye soruluyor", "hermes_ask" => "Hermes'e soruluyor", "neo_status" => "Neo durumu kontrol ediliyor", "neo_notify" => "Neo bildirimi gönderiliyor", "screen_watch" => "Ekran nöbetçisi kuruluyor", "channel_handoff" => "Kanal bağlamı eşitleniyor", "video_plan" => "Video planlanıyor", _ => "İşleniyor",
     };
 
     /// <summary>Tools that do something to a window, so they are judged by what the owner said.</summary>
@@ -123,7 +125,7 @@ public static class Tools
             new("memory_search", "Search what the owner has told you or what you have learned.", Obj(new { query = S("a few words") }, "query"), (e, _) => { run.Private = true; var f = k.Memory.Search(Need(e, "query")); return Task.FromResult(f.Count == 0 ? "Nothing saved about that." : string.Join("\n", f.Select(x => $"{x.Entity.Name} | {x.Fact.Key}: {x.Fact.Value} ({x.Fact.Certainty}, from {x.Fact.Source})"))); }),
             new("memory_save", "Save a lasting fact the owner stated. Never save secrets.", Obj(new { about = S("who or what"), key = S("attribute"), value = S("value") }, "about", "key", "value"), (e, c) =>
             {
-                string w = Need(e, "about"), y = Need(e, "key"), v = Need(e, "value"); if (System.Text.RegularExpressions.Regex.IsMatch(y + " " + v, @"password|passcode|otp|\bcvv\b|api.?key|secret|\b\d{12,19}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return Task.FromResult("I don't store secrets.");
+                string w = SensitiveRedactor.Redact(Need(e, "about")), y = SensitiveRedactor.Redact(Need(e, "key")), v = SensitiveRedactor.Redact(Need(e, "value")); if (System.Text.RegularExpressions.Regex.IsMatch(y + " " + v, @"password|passcode|otp|\bcvv\b|api.?key|secret|\b\d{12,19}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return Task.FromResult("I don't store secrets.");
                 return Act("memory.write", new { w, y, v }, $"Remember {w}: {y}", _ => { var x = k.Memory.Find(w) ?? k.Memory.Entity("topic", w); var (_, conflict) = k.Memory.Learn(x.Id, y, v, run.Tainted ? Certainty.Assumed : Certainty.Proposed, run.Tainted ? .4 : .75, run.Tainted ? Origin.External : Origin.Model, run.Tainted ? "something I read" : "our conversation"); return Task.FromResult(new Outcome(true, conflict != null ? $"That contradicts what I had: {conflict.Current.Value}. I kept the confirmed one; ask which is right." : "Saved.", true)); }, c);
             }),
             new("explain", "Opens ITACHI's own explainer window on a topic, with pictures, facts and tabs, and starts a spoken tour of it. Use whenever they ask for something in visual style, visually, with pictures, or to be shown and explained a topic.", Obj(new { topic = S("the topic alone, in English, e.g. 'RTX 5060' or 'Taj Mahal'") }, "topic"), async (e, c) =>
@@ -145,7 +147,10 @@ public static class Tools
             new("page_open", "Open a web page in the owner's browser.", Obj(new { url = S("full address") }, "url"), (e, c) => { var u = Need(e, "url"); return Act(run.MayVisit(u) ? "url.open" : "data.share", new { host = u }, $"Open {u}", t => k.Hands.Browse(u, t), c); }),
             new("screen_look", "See inside any open app: its title and a numbered list of every button, link, chat, message, file name, text and field visible now. Use it before pressing, and whenever they ask what is on screen. Name the app whenever they mention one, such as WhatsApp. Look again after scrolling or pressing.", Obj(new { app = S("only if they named another open window") }), async (e, c) =>
             {
-                var f = Where(e); return f == null ? Absent(e) : Down(f) ?? Seen(await k.Hands.Look(f.Handle, c, true, true));
+                var f = Where(e);
+                if (f == null) return Absent(e);
+                if (SensitiveRedactor.IsSensitiveWindow(f.App) || SensitiveRedactor.IsSensitiveWindow(f.Title)) return "Hassas pencere okunamaz.";
+                return Down(f) ?? Seen(await k.Hands.Look(f.Handle, c, true, true));
             }),
             new("press", "Click something in any open app: a chat, message, file, video, link, button, tab or menu item. Give its number from the latest screen_look, or its visible words. If it isn't in view it is looked for by scrolling down. In a chat app, press the chat, then look again, then press the file or its View, Open or Download button. The owner's order is enough: never ask them to confirm a click.", Obj(new { app = S("the app it is in, if they named one"), number = new { type = "integer", description = "from the latest screen_look" }, name = S("visible words, if you have no number") }), async (e, c) =>
             {
@@ -203,6 +208,46 @@ public static class Tools
             AskAgent("hermes_ask", "Hermes", eco.HermesAskAsync),
             new("neo_status", "Neo veya Telegram köprüsünün sağlık ve cihaz durumunu sorgular.", Obj(new { }), (_, c) =>
                 Bridge("neo_status", new { }, Doing("neo_status"), eco.NeoStatusAsync, c)),
+            new("activity_history", "Az önce için son geçişler; belirli bir an için minutesAgo ver.", Obj(new { minutesAgo = new { type = "integer", minimum = 0 } }), (e, c) =>
+                ReadPrivate("activity_history", _ =>
+                {
+                    var now = k.Clock.Now;
+                    var at = e.Num("minutesAgo") is { } n ? now.AddMinutes(-Math.Clamp(n, 0, 525600)) : now.AddMinutes(-5);
+                    var rows = k.Activity.Query(at, e.Num("minutesAgo") == null ? now : at);
+                    return Task.FromResult(rows.Length == 0 ? "Bu zaman için kayıt yok." : string.Join("\n", rows.Select(x => $"{x.At.LocalDateTime:HH:mm:ss} — {x.App}: {x.Title}")));
+                }, c)),
+            new("screen_watch", "Açık istekle bir pencereyi 30 dakika izle. Metin bulunduğunda veya hedef yoksa belirgin değişimde tek uyarı ver.", Obj(new { window = S("Pencere adı; boşsa aktif pencere"), target = S("Aranacak metin") }), (e, c) =>
+            {
+                var window = e.Str("window")?.Trim(); var target = e.Str("target")?.Trim();
+                Ecosystem.ValidateScreenWatch(window, target);
+                var w = string.IsNullOrEmpty(window) ? Desk.Working() : Desk.Find(window);
+                bool Safe(Win32Window x) => x.Pid != 0 && !Desk.Own.Contains(x.Pid) && !SensitiveRedactor.IsSensitiveWindow(x.App) && !SensitiveRedactor.IsSensitiveWindow(x.Title);
+                if (w == null || !Safe(w)) return Task.FromResult("İzlenebilir pencere bulunamadı.");
+                bool Valid() => Desk.Of(w.Handle) is var current && current.Pid == w.Pid && Safe(current) &&
+                    k.Attention.Mode(k.Presence).Mode is not (Quiet.Privacy or Quiet.Recording);
+                Task<string?> Read(CancellationToken ct) => Task.Run(() =>
+                {
+                    if (!Valid()) return null;
+                    var text = HandsService.WatchText(w.Handle);
+                    return Valid() ? text : null;
+                }, ct);
+                return Bridge("screen_watch", new { }, Doing("screen_watch"), _ => Task.FromResult(eco.StartWatch(target, Read,
+                    message => k.Show(new Scene("notice", [new Notice(message)], null, 12)), c, k.Guardian.Stop, k.Shutdown.Token)), c);
+            }),
+            new("channel_handoff", "PC-Telegram bağlamını oku. Yalnızca açık istekte onaylı push kullan.", Obj(new { action = new { type = "string", @enum = new[] { "pull", "push" } }, summary = S("Özet"), pendingAction = S("Bekleyen işlem") }, "action"), (e, c) =>
+            {
+                var action = Need(e, "action");
+                if (string.IsNullOrWhiteSpace(k.Settings.Get("neo.url"))) return Task.FromResult("");
+                if (action == "pull") return ReadPrivate("channel_handoff", eco.PullHandoffAsync, c);
+                if (action != "push") throw new ArgumentException("Geçersiz aktarım yönü.");
+                var summary = SensitiveRedactor.Redact(Need(e, "summary"));
+                var pending = SensitiveRedactor.Redact(e.Str("pendingAction"));
+                return Act("ecosystem.handoff_push", new { summary, pending }, $"Telegram'a aktar: {summary} — {pending}", async x =>
+                {
+                    var result = await eco.PushHandoffAsync(summary, pending, x);
+                    return new Outcome(result.Length > 0, result, result.Length > 0);
+                }, c);
+            }),
             new("neo_notify", "Yalnızca açık istek üzerine Neo üzerinden Telegram bildirimi gönderir.", Obj(new { summary = S("Kısa başlık"), message = S("Telegram mesajı") }, "summary", "message"), (e, c) =>
             {
                 var summary = Need(e, "summary"); var message = Need(e, "message");

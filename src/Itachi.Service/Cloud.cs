@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 using Itachi.Core;
 using Itachi.Core.Store;
 
+using Itachi.Core.Security;
+
 namespace Itachi.Service;
 
 /// <summary>An online AI service the owner can bring a key for. All of them speak the same chat format.</summary>
@@ -77,6 +79,19 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage, H
     public Task<JsonElement> Chat(JsonArray messages, JsonArray? tools, bool deep, int maxTokens, JsonNode? schema, CancellationToken c) => Chat(Chosen, messages, tools, deep, maxTokens, schema, false, c);
     public Task<JsonElement> Must(JsonArray messages, JsonArray tools, bool deep, int maxTokens, CancellationToken c) => Chat(Chosen, messages, tools, deep, maxTokens, null, true, c);
 
+    internal static void RedactMessages(JsonNode? node)
+    {
+        if (node is JsonValue value && value.TryGetValue<string>(out var text))
+        {
+            var safe = SensitiveRedactor.Redact(text);
+            if (safe != text) value.ReplaceWith(safe);
+        }
+        else if (node is JsonObject obj)
+            foreach (var child in obj.Select(x => x.Value).ToArray()) RedactMessages(child);
+        else if (node is JsonArray array)
+            for (int i = 0; i < array.Count; i++) RedactMessages(array[i]);
+    }
+
     async Task<JsonElement> Chat(Provider p, JsonArray messages, JsonArray? tools, bool deep, int maxTokens, JsonNode? schema, bool must, CancellationToken c)
     {
         var model = Model(p); if (model.Length == 0) throw new InvalidOperationException($"{p.Name} için model seçilmemiş. Ayarlar > Yapay zekâ bölümünü açın.");
@@ -84,7 +99,7 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage, H
         for (int i = 0; ; i++)
         {
             bool Has(string o) { lock (_without) return !_without.Contains($"{p.Id}/{model}/{o}"); }
-            var msgs = (JsonArray)messages.DeepClone(); var body = new JsonObject { ["model"] = model, ["messages"] = msgs, [Has("max_tokens") && p.Id != "openai" ? "max_tokens" : "max_completion_tokens"] = maxTokens + (deep ? 6000 : 1500) };
+            var msgs = (JsonArray)messages.DeepClone(); RedactMessages(msgs); var body = new JsonObject { ["model"] = model, ["messages"] = msgs, [Has("max_tokens") && p.Id != "openai" ? "max_tokens" : "max_completion_tokens"] = maxTokens + (deep ? 6000 : 1500) };
             if (p.Id != "anthropic" && Has("reasoning_effort")) body["reasoning_effort"] = deep ? "high" : "low"; if (tools is { Count: > 0 }) body["tools"] = tools.DeepClone(); if (must && Has("tool_choice")) body["tool_choice"] = "required";
             if (schema != null)
             {

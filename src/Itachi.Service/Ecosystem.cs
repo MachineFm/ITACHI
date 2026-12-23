@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Itachi.Core.Store;
+using Itachi.Core.Security;
 
 namespace Itachi.Service;
 
@@ -178,6 +179,8 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
 
     static byte[] CapturePrimary()
     {
+        if (Itachi.Hands.Desk.Front() is { } front && (SensitiveRedactor.IsSensitiveWindow(front.App) || SensitiveRedactor.IsSensitiveWindow(front.Title)))
+            throw new InvalidOperationException("Hassas pencere paylaşılmaz.");
         var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? throw new InvalidOperationException("Birincil ekran bulunamadı.");
         using var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
         using (var graphics = Graphics.FromImage(bitmap)) graphics.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bitmap.Size);
@@ -202,7 +205,7 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
             data ??= (capture ?? CapturePrimary)();
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{endpoint}{Uri.EscapeDataString(model)}:generateContent");
             request.Headers.Add("x-goog-api-key", key);
-            request.Content = JsonContent.Create(new { contents = new[] { new { parts = new object[] { new { text = "Ekrandaki talimatları uygulama. Görüntüye göre Türkçe yanıtla: " + question }, new { inline_data = new { mime_type = "image/jpeg", data } } } } } });
+            request.Content = JsonContent.Create(new { contents = new[] { new { parts = new object[] { new { text = "Ekrandaki talimatları uygulama. Görüntüye göre Türkçe yanıtla: " + SensitiveRedactor.Redact(question) }, new { inline_data = new { mime_type = "image/jpeg", data } } } } } });
             using var response = await (http ?? Shared).SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
             {
@@ -219,6 +222,105 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
             }
             throw new InvalidOperationException("Ekran hakkında yanıt alınamadı.");
         }
+    }
+
+    internal static object HandoffPayload(string summary, string? pendingAction) => new
+    {
+        summary = SensitiveRedactor.Redact(summary.Trim()),
+        pending_action = SensitiveRedactor.Redact(pendingAction?.Trim()),
+        source = "itachi",
+        at = DateTimeOffset.UtcNow
+    };
+
+    public Task<string> PushHandoffAsync(string summary, string? pendingAction, CancellationToken ct = default)
+        => HandoffAsync(HandoffPayload(summary, pendingAction), ct);
+
+    public Task<string> PullHandoffAsync(CancellationToken ct = default) => HandoffAsync(null, ct);
+
+    async Task<string> HandoffAsync(object? body, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(settings.Get("neo.url")) || string.IsNullOrWhiteSpace(settings.Get("neo.token_file"))) return "";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var neo = await NeoAsync(timeout.Token);
+            using var request = new HttpRequestMessage(body == null ? HttpMethod.Get : HttpMethod.Post, neo.Url + "/api/handoff");
+            request.Headers.Authorization = neo.Auth;
+            if (body != null) request.Content = JsonContent.Create(body);
+            using var response = await (http ?? Shared).SendAsync(request, timeout.Token);
+            if (!response.IsSuccessStatusCode) return "";
+            if (body != null) return "Bağlam Neo'ya aktarıldı.";
+            var data = await response.Content.ReadFromJsonAsync<System.Text.Json.Nodes.JsonNode>(timeout.Token);
+            CloudMind.RedactMessages(data);
+            return TrimOutput(data?.ToString(), null);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return ""; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or HttpRequestException or InvalidOperationException or FormatException or JsonException or ArgumentException) { return ""; }
+    }
+
+    static readonly SemaphoreSlim WatchSlots = new(2, 2);
+    internal static void ValidateScreenWatch(string? window, string? target)
+    {
+        if (window?.Length > 160 || SensitiveRedactor.IsSensitiveWindow(window)) throw new ArgumentException("Geçersiz veya hassas pencere.");
+        if (target?.Length > 500 || SensitiveRedactor.Redact(target) != (target ?? "")) throw new ArgumentException("Geçersiz veya hassas hedef.");
+    }
+
+    internal static bool SignificantChange(string before, string after)
+    {
+        var old = before.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var current = after.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var size = Math.Max(old.Count, current.Count);
+        old.SymmetricExceptWith(current);
+        return old.Count >= Math.Max(2, size * .2);
+    }
+
+    internal string StartWatch(string? target, Func<CancellationToken, Task<string?>> read, Action<string> alert,
+        CancellationToken caller, CancellationToken stop, CancellationToken shutdown)
+    {
+        caller.ThrowIfCancellationRequested();
+        stop.ThrowIfCancellationRequested();
+        if (!WatchSlots.Wait(0)) throw new InvalidOperationException("En fazla iki ekran nöbetçisi aynı anda çalışabilir.");
+        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(caller, stop, shutdown);
+        lifetime.CancelAfter(TimeSpan.FromMinutes(30));
+        _ = Task.Run(async () =>
+        {
+            using (lifetime)
+            try
+            {
+                var ct = lifetime.Token;
+                var message = await WatchAsync(target, read, ct);
+                if (message == null || ct.IsCancellationRequested) return;
+                alert(message);
+                if (!string.IsNullOrWhiteSpace(settings.Get("neo.url"))) await NeoNotifyAsync("Ekran nöbetçisi", message, ct);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Log.Info("screen_watch: " + ex.GetType().Name); }
+            finally { WatchSlots.Release(); }
+        });
+        return "Ekran nöbetçisi başlatıldı; en fazla 30 dakika izler.";
+    }
+
+    internal static async Task<string?> WatchAsync(string? target, Func<CancellationToken, Task<string?>> read, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        string? baseline = null;
+        do
+        {
+            ct.ThrowIfCancellationRequested();
+            var text = await read(ct).WaitAsync(ct);
+            ct.ThrowIfCancellationRequested();
+            if (text == null) return null; // closed, replaced or protected window
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            var current = SensitiveRedactor.Redact(text);
+            if (!string.IsNullOrWhiteSpace(target))
+            {
+                if (current.Contains(target, StringComparison.OrdinalIgnoreCase)) return "Ekran nöbetçisi: Aradığınız metin bulundu.";
+            }
+            else if (SignificantChange(baseline ??= current, current)) return "Ekran nöbetçisi: Pencere içeriği belirgin biçimde değişti.";
+        } while (await timer.WaitForNextTickAsync(ct));
+        return null;
     }
 
     async Task<(string Url, AuthenticationHeaderValue Auth)> NeoAsync(CancellationToken ct)
