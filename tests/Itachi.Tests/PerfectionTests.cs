@@ -35,4 +35,15 @@ public sealed class PerfectionTests
         session.Dispose();
         session.Dispose();
     }
+
+    [Fact]
+    public void Live_transient_statuses_and_reconnect_backoff_are_bounded()
+    {
+        foreach (var status in new[] { 500, 502, 503, 504 }) Assert.True(LiveSession.IsTransientStatus(status));
+        foreach (var status in new[] { 400, 429, 501 }) Assert.False(LiveSession.IsTransientStatus(status));
+        Assert.Equal(TimeSpan.FromSeconds(1), LiveSession.ReconnectBackoff(0, 0));
+        Assert.Equal(TimeSpan.FromSeconds(2.25), LiveSession.ReconnectBackoff(1, 0.25));
+        Assert.Equal(TimeSpan.FromSeconds(4.75), LiveSession.ReconnectBackoff(2, 0.75));
+        Assert.Equal(TimeSpan.FromSeconds(30), LiveSession.ReconnectBackoff(10, 0.5));
+    }
 }
