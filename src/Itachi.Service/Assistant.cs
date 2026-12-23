@@ -389,7 +389,7 @@ public sealed partial class Assistant(Kernel k)
     /// </summary>
     string Context(string text, string lang)
     {
-        var now = k.Clock.Now; var s = new System.Text.StringBuilder($"[Now: {now.LocalDateTime:dddd d MMMM yyyy, h:mm tt}, {TimeZoneInfo.Local.StandardName}. Answer in {(lang == "hi" ? "Hindi, in Devanagari script" : lang == "hinglish" ? "Hinglish, in Latin letters" : "English")}."); if (CloudMind.Away(k.Settings)) return s.Append("]\n").ToString();
+        var now = k.Clock.Now; var s = new System.Text.StringBuilder($"[Now: {now.LocalDateTime:dddd d MMMM yyyy, h:mm tt}, {TimeZoneInfo.Local.StandardName}. Answer in {(lang == "hi" ? "Hindi, in Devanagari script" : lang == "hinglish" ? "Hinglish, in Latin letters" : "Turkish")}."); if (CloudMind.Away(k.Settings)) return s.Append("]\n").ToString();
         lock (_did) { var d = _did.Where(x => now - x.At < TimeSpan.FromMinutes(30)).TakeLast(5).ToList(); if (d.Count > 0) s.Append(" Just done: " + string.Join("; ", d.Select(x => x.What)) + "."); }
         // Only what the owner said or confirmed. Anything learned from outside has to be looked up, where it is marked as such.
         var f = k.Memory.Search(text, 12).Where(x => x.Fact.Origin == Origin.Owner && !x.Fact.Stale(now)).Take(5).ToList(); if (f.Count > 0) s.Append(" From memory: " + string.Join("; ", f.Select(x => $"{x.Entity.Name}, {x.Fact.Key}: {(x.Fact.Value.Length > 160 ? x.Fact.Value[..160] + "…" : x.Fact.Value)}")) + ".");
