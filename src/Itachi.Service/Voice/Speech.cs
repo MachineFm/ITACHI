@@ -85,7 +85,7 @@ public sealed class Whisper(Settings settings) : IDisposable
     static string Exe => Path.Combine(Paths.Models, "bin", "whisper", "Release", "whisper-server.exe"); static string Model => Path.Combine(Paths.Models, "asr", "ggml-large-v3-turbo-q5_0.bin");
     public static bool Installed => File.Exists(Exe) && File.Exists(Model); public bool Running => _p is { HasExited: false };
     // Names the model would otherwise mishear. It is a hint to the recogniser, nothing more.
-    string Hint => "ITACHI, GitHub, Blender, OBS, YouTube, thumbnail, sponsor, render, script. " + settings.Get("voice.words", "");
+    string Hint => "ITACHI (İtaçi), Hermes (Her-mes), Codex (Kodeks), Antigravity (Antigreviti), Oracle (Orakıl), Alarm Sync (Alarm Sink), GitHub, Blender, OBS, YouTube, thumbnail, sponsor, render, script. " + settings.Get("voice.words", "");
 
     public async Task Ready(CancellationToken c = default)
     {
@@ -104,10 +104,14 @@ public sealed class Whisper(Settings settings) : IDisposable
 
     public async Task<Heard> Read(float[] s, CancellationToken c = default)
     {
-        var w = Stopwatch.StartNew(); await Ready(c); var (t, l) = await Once(s, "auto", c);
-        // Hindi is often taken for Urdu or a neighbour; this owner speaks English, Hindi and a mix of both.
-        if (l is not ("en" or "english" or "hi" or "hindi" or "tr" or "turkish")) (t, l) = await Once(s, "tr", c);
-        _used = Environment.TickCount64; return new(Tidy(t), l.StartsWith("hi") ? "hi" : l.StartsWith("en") ? "en" : "tr", w.Elapsed.TotalMilliseconds);
+        var w = Stopwatch.StartNew(); await Ready(c); var (t, l) = await Once(s, "tr", c);
+        t = Tidy(t);
+        if (!t.Any(char.IsDigit) && t.Count(char.IsLetter) < 2 || Regex.IsMatch(t, @"^(\w+)(?:\s+\1){3,}\W*$", RegexOptions.IgnoreCase))
+        {
+            var fallback = await Once(s, "auto", c);
+            t = Tidy(fallback.Item1); l = fallback.Item2;
+        }
+        _used = Environment.TickCount64; return new(t, l.StartsWith("hi") ? "hi" : l.StartsWith("en") ? "en" : "tr", w.Elapsed.TotalMilliseconds);
     }
     /// <summary>What was said and when, for subtitles.</summary>
     public async Task<List<Itachi.Service.Line>> Timed(float[] s, CancellationToken c = default)

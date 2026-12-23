@@ -68,7 +68,7 @@ public sealed class Ecosystem(Settings settings, HttpClient? http = null)
     }
 
     public static string[] BuildOracleArguments(string user, string host, string key, string command) =>
-        ["-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10", $"{user}@{host}", command];
+        ["-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10", $"{user}@{host}", command];
 
     public static string[] BuildAntigravityArguments(string path, string prompt, bool continueLast) =>
         ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path, .. (continueLast ? ["-c"] : Array.Empty<string>()), "-p", prompt];

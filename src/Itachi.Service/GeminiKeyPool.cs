@@ -31,12 +31,19 @@ public sealed class GeminiKeyPool(Settings settings, Secrets secrets, IClock? cl
         }
     }
 
+    bool _unreadable;
     string[] Load()
     {
         string[] lines = [];
+        bool failed = false;
         if (settings.Get("gemini.keys_file") is { Length: > 0 } path)
             try { lines = File.ReadAllLines(path); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                failed = true;
+                if (!_unreadable) Log.Info($"WARN Gemini anahtar dosyası okunamadı ({e.GetType().Name}).");
+            }
+        _unreadable = failed;
         var stored = (secrets.Get("gemini.pool") ?? "").Split('\n').Append(secrets.Get("gemini") ?? "");
         return Parse(lines.Concat(stored)).Distinct(StringComparer.Ordinal).ToArray();
     }
@@ -60,7 +67,9 @@ public sealed class GeminiKeyPool(Settings settings, Secrets secrets, IClock? cl
 
     string? Select(string[] keys, ISet<string>? attempted)
     {
-        if (keys.Length == 0) throw new InvalidOperationException("Gemini anahtarı bulunamadı. Anahtar dosyasını veya kayıtlı anahtarları kontrol edin.");
+        if (keys.Length == 0) throw new InvalidOperationException(_unreadable
+            ? "Gemini anahtar dosyası okunamadı. Dosya yolunu ve erişim izinlerini kontrol edin."
+            : "Gemini anahtarı bulunamadı. Anahtar dosyasını veya kayıtlı anahtarları kontrol edin.");
         var saved = settings.Get(Index);
         if (!int.TryParse(saved, out var start) || start < 0 || start >= keys.Length) start = 0;
         var now = Now;

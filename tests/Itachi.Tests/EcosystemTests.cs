@@ -36,7 +36,7 @@ public sealed class EcosystemTests
     {
         var user = Guid.NewGuid().ToString(); var host = Path.GetRandomFileName();
         var key = Path.GetRandomFileName(); const string prompt = "Türkçe \"soru\" & test";
-        Assert.Equal(["-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10", $"{user}@{host}", "uname -a"], Ecosystem.BuildOracleArguments(user, host, key, "uname -a"));
+        Assert.Equal(["-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10", $"{user}@{host}", "uname -a"], Ecosystem.BuildOracleArguments(user, host, key, "uname -a"));
         Assert.Equal(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "a b.ps1", "-c", "-p", prompt], Ecosystem.BuildAntigravityArguments("a b.ps1", prompt, true));
         Assert.DoesNotContain("-c", Ecosystem.BuildAntigravityArguments("a.ps1", prompt, false));
         Assert.Equal(["chat", "--oneshot", "-Q", "--query-file", "-", "--continue", "--in", "a b"], Ecosystem.BuildHermesArguments(true, "a b"));
